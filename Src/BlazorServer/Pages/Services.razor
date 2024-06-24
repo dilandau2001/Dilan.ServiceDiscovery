@@ -41,7 +41,7 @@
         <td></td>
     </tr>
 
-        @foreach (var item in FilteredServiceList)
+        @foreach (var item in _filteredServiceList)
     {
         <tr style="background: @GetColorFromEnabled(item)">
             <td>@item.ServiceName</td>
@@ -66,7 +66,7 @@
     private string _scopeFilter = string.Empty;
     private string _healthFilter = string.Empty;
     private string _metaFilter = string.Empty;
-    private List<ServiceModel> FilteredServiceList = new List<ServiceModel>();
+    private List<ServiceModel> _filteredServiceList = new List<ServiceModel>();
 
 
     protected override Task OnInitializedAsync()
@@ -133,7 +133,7 @@
             initial = initial.Where(n => string.Join(',', n.Metadata).Contains(_metaFilter, StringComparison.InvariantCultureIgnoreCase));
         }
 
-        FilteredServiceList = initial.ToList();
+        _filteredServiceList = initial.ToList();
     }
 
     private string GetColorFromEnabled(ServiceModel model)

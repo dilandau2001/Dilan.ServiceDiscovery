@@ -3,8 +3,13 @@
 
 FROM mcr.microsoft.com/dotnet/aspnet:7.0 AS base
 WORKDIR /app
-EXPOSE 80
-EXPOSE 443
+EXPOSE 5294
+EXPOSE 5295
+
+# install zscaler certificate to donwload from internet
+COPY ./Src/BlazorServer/dilan.serviceDiscovery.pfx /usr/share/ca-certificates/
+RUN echo dilan.serviceDiscovery.pfx >> /etc/ca-certificates.conf
+RUN update-ca-certificates
 
 FROM mcr.microsoft.com/dotnet/sdk:7.0 AS build
 WORKDIR /src

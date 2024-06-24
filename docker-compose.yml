@@ -1,0 +1,16 @@
+version: "3"
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5294:5294"
+      - "5295:5295"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ASPNETCORE_Kestrel__Certificates__Default__Path=dilan.serviceDiscovery.pfx
+      - ASPNETCORE_Kestrel__Certificates__Default__Password=dilandau2001
+    volumes:
+      - ./Src/BlazorServer:/app
+      - ./Src/BlazorServer/dilan.serviceDiscovery.pfx:/app/dilan.serviceDiscovery.pfx

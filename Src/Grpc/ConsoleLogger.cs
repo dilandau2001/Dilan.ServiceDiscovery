@@ -83,7 +83,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <typeparam name="TState"></typeparam>
         /// <param name="state"></param>
         /// <returns></returns>
-        public IDisposable BeginScope<TState>(TState state) => _scopeProvider.Push(state.ToString());
+        public IDisposable BeginScope<TState>(TState state)
+        {
+            Console.WriteLine("Begin " + state);
+            return _scopeProvider.Push(state.ToString());
+        }
 
         /// <summary>
         /// Prints message to the console.

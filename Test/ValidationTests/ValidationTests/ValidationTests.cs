@@ -1,4 +1,6 @@
-﻿namespace BlazorServerAppTests.ValidationTests
+﻿using BlazorServerAppTests;
+
+namespace ValidationTests.ValidationTests
 {
     public class ValidationTests
     {

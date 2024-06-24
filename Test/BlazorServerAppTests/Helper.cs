@@ -17,7 +17,7 @@
                     It.IsAny<Exception>(),
                     It.IsAny<Func<T, Exception?, string>>()))
                 .Callback(
-                    (LogLevel a, EventId b, T c, Exception d, Func<T, Exception?, string> e) =>
+                    (LogLevel a, EventId _, T c, Exception d, Func<T, Exception?, string> e) =>
                     {
                         var res = e.Invoke(c, d);
                         outputHelper.WriteLine($"{DateTimeOffset.Now:HH:mm:ss.fff} - [{a}]= Message={res}");

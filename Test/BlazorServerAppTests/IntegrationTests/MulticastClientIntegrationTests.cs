@@ -21,7 +21,7 @@
             server.Logger = _loggerProvider.CreateLogger<MulticastClient>();
             client.Logger = _loggerProvider.CreateLogger<MulticastClient>();
             MulticastData? data = null;
-            server.DataReceived += (sender, e) =>
+            server.DataReceived += (_, e) =>
             {
                 data = e;
             };

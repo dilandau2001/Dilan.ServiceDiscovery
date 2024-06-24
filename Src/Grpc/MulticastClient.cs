@@ -46,7 +46,6 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
         #endregion
 
-
         #region PUBLIC: PROPERTIES
 
         /// <summary>
@@ -333,5 +332,4 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
         #endregion
     }
-
 }

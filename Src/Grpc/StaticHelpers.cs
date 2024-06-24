@@ -15,15 +15,15 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <summary>
         /// Returns all IPv4 ip addresses of on line network interfaces.
         /// </summary>
-        /// <param name="_type">Network interface type. By default Ethernet.</param>
+        /// <param name="networkType">Network interface type. By default Ethernet.</param>
         /// <returns></returns>
-        public static List<string> GetAllLocalIPv4(NetworkInterfaceType _type = NetworkInterfaceType.Ethernet)
+        public static List<string> GetAllLocalIPv4(NetworkInterfaceType networkType = NetworkInterfaceType.Ethernet)
         {
             var list = new List<string>();
             
             foreach (var item in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (item.NetworkInterfaceType != _type || item.OperationalStatus != OperationalStatus.Up)
+                if (item.NetworkInterfaceType != networkType || item.OperationalStatus != OperationalStatus.Up)
                     continue;
 
                 var address = item.GetIPProperties()

@@ -21,7 +21,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -58,7 +58,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -108,7 +108,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -142,7 +142,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -222,7 +222,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);

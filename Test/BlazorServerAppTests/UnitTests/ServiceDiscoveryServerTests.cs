@@ -148,7 +148,7 @@
             {
                 // Arrange
                 bool called = false;
-                sut.ServiceModelListChanged += (sender, args) => called = true;
+                sut.ServiceModelListChanged += (_, _) => called = true;
 
                 // Act
                 managerMock.Raise(n=>n.ServiceModelListChanged += null, this, EventArgs.Empty);
