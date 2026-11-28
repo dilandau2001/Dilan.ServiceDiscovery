@@ -14,7 +14,7 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         private readonly ServiceDiscoveryServer _server;
 
         /// <summary>
-        /// Subscribes to the server and makes sure it is started.
+        /// Subscribes to the server changes.
         /// </summary>
         /// <param name="server">The discovery server.</param>
         public ServiceDiscoveryService(
@@ -22,7 +22,6 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         {
             _server = server;
             _server.ServiceModelListChanged += ServerOnServiceModelListChanged;
-            _server.Start();
         }
 
         /// <summary>

@@ -120,29 +120,40 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 Logger.LogTrace("Starting service in port " + port);
                 _server.Start();
 
-                if (Options.EnableAutoDiscover)
-                {
-                    Logger.LogTrace("Auto discover is enabled");
-                    _client.JoinMulticastGroup(Options.AutoDiscoverMulticastGroup, Options.AutoDiscoverPort);
-                    _tempo.Interval = TimeSpan.FromSeconds(Options.AutoDiscoverFreq).TotalMilliseconds;
-                    _tempo.Start();
-                }
+                StartAutoDiscovery();
             }
         }
 
         /// <summary>
-        /// Shuts down the self hosted server and the announcements.
+        /// Starts announcing the server on the network, if EnableAutoDiscover is set. Start() already does it:
+        /// call it only when the gRPC service is hosted by something else, such as ASP.NET Core.
+        /// The announced port is Options.Port.
+        /// </summary>
+        public void StartAutoDiscovery()
+        {
+            if (!Options.EnableAutoDiscover)
+                return;
+
+            Logger.LogTrace("Auto discover is enabled");
+            _client.JoinMulticastGroup(Options.AutoDiscoverMulticastGroup, Options.AutoDiscoverPort);
+            _tempo.Interval = TimeSpan.FromSeconds(Options.AutoDiscoverFreq).TotalMilliseconds;
+            _tempo.Start();
+        }
+
+        /// <summary>
+        /// Shuts down the announcements and the self hosted server, if any.
         /// </summary>
         public async Task Stop()
         {
             using (Logger.BeginScope(nameof(Start)))
             {
+                _tempo.Stop();
+
                 if (_server == null)
                     return;
 
                 await _server.ShutdownAsync();
                 _server = null;
-                _tempo.Stop();
             }
         }
 
@@ -283,11 +294,10 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <summary>Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.</summary>
         public void Dispose()
         {
+            Stop().Wait();
             _tempo.Elapsed -= TempoOnElapsed;
-            _tempo.Stop();
             _tempo.Dispose();
             _logic?.Dispose();
-            Stop().Wait();
         }
 
         #endregion

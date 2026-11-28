@@ -278,6 +278,16 @@ Never commit the password. In development use user secrets, elsewhere an environ
 dotnet user-secrets --project Src/BlazorServer set "ServiceConfigurationOptions:UseCertificateFilePassword" "yourpassword"
 ```
 
+### Hosting
+
+There are two ways of hosting the server:
+
+- `ServiceDiscoveryServer.Start()`: self hosted with `Grpc.Core`. It works on .NET Framework, but `Grpc.Core` is deprecated.
+- ASP.NET Core with `Grpc.AspNetCore` (what the Blazor app does): register `ServiceDiscoveryServer` as a singleton,
+  `app.MapGrpcService<ServiceDiscoveryServer>()` on an HTTP/2 endpoint and call `StartAutoDiscovery()` instead of `Start()`.
+
+Clients are the same in both cases.
+
 ### .NET Framework
 
 The library is netstandard 2.0. On .NET Framework the client uses the native Grpc.Core channel, and a server using TLS needs a certificate created with the `Microsoft Enhanced RSA and AES Cryptographic Provider` (the script does so).

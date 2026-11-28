@@ -107,6 +107,29 @@ namespace BlazorServerAppTests.IntegrationTests
             Assert.Empty(model.Metadata);
         }
 
+        [Theory]
+        [InlineData(true, 1)]
+        [InlineData(false, 0)]
+        public void StartAutoDiscoveryAnnouncesWithoutHostingTheService(bool enabled, int joins)
+        {
+            var options = new ServiceConfigurationOptions
+            {
+                // A certificate problem would make Start() fail: StartAutoDiscovery must not need it.
+                UseSecureConnection = true,
+                CertificateIssuerName = "does-not-exist",
+                EnableAutoDiscover = enabled
+            };
+            var multicast = new Mock<IMulticastClient>();
+            using var server = new ServiceDiscoveryServer(
+                _loggerProvider.CreateLogger<ServiceDiscoveryServer>(), new ServerManagerLogic(options), options, multicast.Object);
+
+            server.StartAutoDiscovery();
+
+            multicast.Verify(
+                n => n.JoinMulticastGroup(options.AutoDiscoverMulticastGroup, options.AutoDiscoverPort, It.IsAny<int>()),
+                Times.Exactly(joins));
+        }
+
         [Fact]
         public void StopServiceIsFastAndCanBeRestarted()
         {

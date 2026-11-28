@@ -1,6 +1,7 @@
 using Dilan.GrpcServiceDiscovery.BlazorServer.Components;
 using Dilan.GrpcServiceDiscovery.BlazorServer.Data;
 using Dilan.GrpcServiceDiscovery.Grpc;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,6 +22,8 @@ builder.Logging.AddConsole();
 // Add services to the container.
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 var authentication = builder.AddWebAuthentication();
+// The discovery gRPC service is hosted by ASP.NET Core. The same instance keeps the state shown in the web.
+builder.Services.AddGrpc();
 builder.Services.AddSingleton<ServiceDiscoveryServer>();
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IServerManagerLogic, ServerManagerLogic>();
@@ -34,22 +37,46 @@ if (httpsPort > 0)
 
 builder.WebHost.ConfigureKestrel(opt =>
 {
+    // One certificate (file or certificate store) for the web and gRPC. Only loaded if something needs it,
+    // and it fails instead of falling back to plain text.
+    var certificate = httpsPort > 0 || options.UseSecureConnection
+        ? CertificateExporter.LoadServerCertificate(options)
+        : null;
+
     opt.ListenAnyIP(httpPort);
 
     if (httpsPort > 0)
     {
-        // Same certificate as the gRPC server (file or certificate store).
-        var certificate = CertificateExporter.LoadServerCertificate(options);
-        opt.ListenAnyIP(httpsPort, listenOptions => listenOptions.UseHttps(certificate));
+        opt.ListenAnyIP(httpsPort, listenOptions => listenOptions.UseHttps(certificate!));
     }
+
+    // gRPC needs HTTP/2, so it has its own port. Without TLS there is no protocol negotiation and the port
+    // must be HTTP/2 only. With TLS, HTTP/1.1 is also accepted so that connections which only read the
+    // certificate (.NET Framework clients allowing invalid ones) are not logged as errors.
+    opt.ListenAnyIP(options.Port, listenOptions =>
+    {
+        if (options.UseSecureConnection)
+        {
+            listenOptions.Protocols = HttpProtocols.Http1AndHttp2;
+            listenOptions.UseHttps(certificate!);
+        }
+        else
+        {
+            listenOptions.Protocols = HttpProtocols.Http2;
+        }
+    });
 });
 
 // Build container
 var app = builder.Build();
 
-// Start the server
-var server = app.Services.GetRequiredService<ServiceDiscoveryServer>();
-server.Start();
+// Announce the server for auto discovery. Kestrel hosts the service, so Start() is not called.
+app.Services.GetRequiredService<ServiceDiscoveryServer>().StartAutoDiscovery();
+
+if (!string.IsNullOrEmpty(options.ApiKey) && !options.UseSecureConnection)
+{
+    app.Logger.LogWarning("ApiKey is configured without UseSecureConnection: the key travels in clear text.");
+}
 
 // Configure the HTTP request pipeline.
 Console.WriteLine("Environment is Developement = " + app.Environment.IsDevelopment());
@@ -62,10 +89,24 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-// All other configurations.
+// The gRPC port serves only gRPC, and gRPC is served only there. The local port is checked because,
+// unlike the Host header, the caller cannot fake it.
+app.Use((context, next) =>
+{
+    var isGrpcPort = context.Connection.LocalPort == options.Port;
+    var isGrpcCall = context.Request.Path.StartsWithSegments("/DiscoveryService.DiscoveryService");
+
+    if (isGrpcPort == isGrpcCall)
+        return next(context);
+
+    context.Response.StatusCode = StatusCodes.Status404NotFound;
+    return Task.CompletedTask;
+});
+
+// gRPC clients do not follow redirects.
 if (httpsPort > 0)
 {
-    app.UseHttpsRedirection();
+    app.UseWhen(context => context.Connection.LocalPort != options.Port, web => web.UseHttpsRedirection());
 }
 
 if (authentication.Enabled)
@@ -76,6 +117,7 @@ if (authentication.Enabled)
 
 app.UseAntiforgery();
 app.MapStaticAssets();
+app.MapGrpcService<ServiceDiscoveryServer>();
 
 var pages = app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
 
