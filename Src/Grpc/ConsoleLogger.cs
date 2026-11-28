@@ -124,6 +124,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Short tag printed for each log level.
+        /// </summary>
         private static string GetLogLevelString(LogLevel logLevel)
         {
             switch (logLevel)

@@ -1,38 +1,47 @@
+using Dilan.GrpcServiceDiscovery.BlazorServer.Components;
 using Dilan.GrpcServiceDiscovery.BlazorServer.Data;
 using Dilan.GrpcServiceDiscovery.Grpc;
 
-// Read configuration from appSettings.
-var config = new ConfigurationBuilder()
-    .AddJsonFile("appsettings.json", optional: false)
-    .Build();
+var builder = WebApplication.CreateBuilder(args);
 
+// Read the configuration from the builder so environment variables can override appsettings (needed for Docker).
 var options = new ServiceConfigurationOptions();
-config
+builder.Configuration
     .GetSection(nameof(ServiceConfigurationOptions))
     .Bind(options);
 
-var builder = WebApplication.CreateBuilder(args);
-var httpPort = builder.Configuration.GetValue<int>("HttpPort");
-var httpsPort = builder.Configuration.GetValue<int>("HttpsPort");
+var httpPort = builder.Configuration.GetValue("HttpPort", 5294);
+
+// HttpsPort = 0 disables https for the web.
+var httpsPort = builder.Configuration.GetValue("HttpsPort", 5295);
 
 // Configure logger
 builder.Logging.AddConsole();
 
 // Add services to the container.
-builder.Services.AddRazorPages();
-builder.Services.AddServerSideBlazor();
+builder.Services.AddRazorComponents().AddInteractiveServerComponents();
+var authentication = builder.AddWebAuthentication();
 builder.Services.AddSingleton<ServiceDiscoveryServer>();
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IServerManagerLogic, ServerManagerLogic>();
 builder.Services.AddSingleton<ServiceDiscoveryService>();
 builder.Services.AddSingleton<IMulticastClient, MulticastClient>();
+
+if (httpsPort > 0)
+{
+    builder.Services.AddHttpsRedirection(o => o.HttpsPort = httpsPort);
+}
+
 builder.WebHost.ConfigureKestrel(opt =>
 {
     opt.ListenAnyIP(httpPort);
-    opt.ListenAnyIP(httpsPort, listenOptions =>
+
+    if (httpsPort > 0)
     {
-        listenOptions.UseHttps(options.CertificateIssuerName + ".pfx", options.UseCertificateFilePassword);
-    });
+        // Same certificate as the gRPC server (file or certificate store).
+        var certificate = CertificateExporter.LoadServerCertificate(options);
+        opt.ListenAnyIP(httpsPort, listenOptions => listenOptions.UseHttps(certificate));
+    }
 });
 
 // Build container
@@ -48,15 +57,37 @@ Console.WriteLine("Environment is Developement = " + app.Environment.IsDevelopme
 if (!app.Environment.IsDevelopment())
 {
     app.UseExceptionHandler("/Error");
-    
+
     // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
     app.UseHsts();
 }
 
 // All other configurations.
-app.UseHttpsRedirection();
-app.UseStaticFiles();
-app.UseRouting();
-app.MapBlazorHub();
-app.MapFallbackToPage("/_Host");
+if (httpsPort > 0)
+{
+    app.UseHttpsRedirection();
+}
+
+if (authentication.Enabled)
+{
+    app.UseAuthentication();
+    app.UseAuthorization();
+}
+
+app.UseAntiforgery();
+app.MapStaticAssets();
+
+var pages = app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
+
+if (authentication.Enabled)
+{
+    pages.RequireAuthorization();
+    app.MapWebAuthentication(authentication);
+
+    if (httpsPort <= 0)
+    {
+        app.Logger.LogWarning("Web authentication without https: the password travels in clear text.");
+    }
+}
+
 app.Run();

@@ -91,6 +91,11 @@
         /// As a rule of thumb the issuer name usually matches the machine name, or dns of the server machine, where the server is running,
         /// and the client should reach it using this dns and not the ip. Also the certification provider authority should be trusted by the client.
         /// For Self-signed certificates you could achieve this trust by adding server certificate to the Trusted authorities in the client side.</remarks>
-        public bool AllowInvalidCertificates { get; set; } = true;
+        public bool AllowInvalidCertificates { get; set; } = false;
+
+        /// <summary>
+        /// Shared key sent to the server. Required when the server has an ApiKey configured.
+        /// </summary>
+        public string ApiKey { get; set; } = string.Empty;
     }
 }

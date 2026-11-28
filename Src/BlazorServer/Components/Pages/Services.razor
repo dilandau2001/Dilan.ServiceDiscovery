@@ -1,0 +1,182 @@
+﻿@page "/services"
+@using Dilan.GrpcServiceDiscovery.Grpc
+@implements IDisposable
+@inject ServiceDiscoveryService Service
+
+<PageTitle>Services</PageTitle>
+
+<h1>Services lists</h1>
+<p>This table shows real time status of registered clients.</p>
+
+<p>Click here to clean offline services.
+    <button @onclick="ClearOffline">
+        Clear
+    </button>
+</p>
+
+<table class="table">
+    <thead>
+    <tr>
+        <th>Service Name</th>
+        <th>Address</th>
+        <th>Port</th>
+        <th>Scope</th>
+        <th>Health</th>
+        <th>Metadata</th>
+        <th>Last Update</th>
+        <th>Principal</th>
+        <th>Enabled</th>
+    </tr>
+    </thead>
+    <tbody>
+
+    <tr>
+        <td><input style="width: 150px;" id="serviceFilter" @bind="_serviceNameFilter" @bind:after="UpdateList" placeholder="Service Name Filter" /></td>
+        <td><input style="width: 150px;" id="addressFilter" @bind="_addressFilter" @bind:after="UpdateList" placeholder="Address Filter" /></td>
+        <td><input style="width: 100px;" id="portFilter" @bind="_portFilter" @bind:after="UpdateList" placeholder="Port Filter" /></td>
+        <td><input style="width: 100px;" id="scopeFilter" @bind="_scopeFilter" @bind:after="UpdateList" placeholder="Scope Filter" /></td>
+        <td><input style="width: 100px;" id="healthFilter" @bind="_healthFilter" @bind:after="UpdateList" placeholder="Health Filter" /></td>
+        <td><input id="metaFilter" @bind="_metaFilter" @bind:after="UpdateList" placeholder="Metadata Filter" /></td>
+        <td></td>
+        <td></td>
+        <td></td>
+    </tr>
+
+    @foreach (var item in _filteredServiceList)
+    {
+        <tr @key="item.Id" style="background: @GetColorFromEnabled(item)">
+            <td>@item.ServiceName</td>
+            <td>@item.Address</td>
+            <td>@item.Port</td>
+            <td>@item.Scope</td>
+            <td style="background: @GetColorFromHealthState(item)">@item.HealthState</td>
+            <td><pre>@GetStringMetadata(item)</pre></td>
+            <td>@item.LastRefreshTime.LocalDateTime</td>
+            <td>@item.Principal</td>
+            <td><input type="checkbox" @bind="item.Enabled" /></td>
+        </tr>
+    }
+    </tbody>
+</table>
+
+@code {
+
+    /// <summary>
+    /// Text typed in each column filter.
+    /// </summary>
+    private string _serviceNameFilter = string.Empty;
+    private string _addressFilter= string.Empty;
+    private string _portFilter = string.Empty;
+    private string _scopeFilter = string.Empty;
+    private string _healthFilter = string.Empty;
+    private string _metaFilter = string.Empty;
+
+    /// <summary>
+    /// Services shown in the table.
+    /// </summary>
+    private List<ServiceModel> _filteredServiceList = new List<ServiceModel>();
+
+
+    /// <summary>
+    /// Subscribes to changes and loads the current list.
+    /// </summary>
+    protected override void OnInitialized()
+    {
+        Service.ServiceModelListChanged += ServiceOnServiceModelListChanged;
+        UpdateList();
+    }
+
+    /// <summary>
+    /// Unsubscribes, otherwise the service would keep every closed page alive.
+    /// </summary>
+    public void Dispose()
+    {
+        Service.ServiceModelListChanged -= ServiceOnServiceModelListChanged;
+    }
+
+    /// <summary>
+    /// One metadata entry per line.
+    /// </summary>
+    private static string GetStringMetadata(ServiceModel model)
+    {
+        return model.Metadata is null ? string.Empty : string.Join("\n", model.Metadata);
+    }
+
+    /// <summary>
+    /// Background color of the health cell.
+    /// </summary>
+    private static string GetColorFromHealthState(ServiceModel model)
+    {
+        switch (model.HealthState)
+        {
+            case EnumServiceHealth.Healthy:
+                return "lightgreen";
+            case EnumServiceHealth.Unhealthy:
+                return "lightcoral";
+            case EnumServiceHealth.Offline:
+                return "gray";
+            case EnumServiceHealth.Starting:
+                return "lightyellow";
+
+            default:
+                return "white";
+        }
+    }
+
+    /// <summary>
+    /// Applies the filters to the current services.
+    /// </summary>
+    private void UpdateList()
+    {
+        var initial = Service.ServiceDictionary.Values.AsEnumerable();
+
+        initial = Filter(initial, _serviceNameFilter, n => n.ServiceName);
+        initial = Filter(initial, _addressFilter, n => n.Address);
+        initial = Filter(initial, _portFilter, n => n.Port.ToString());
+        initial = Filter(initial, _scopeFilter, n => n.Scope);
+        initial = Filter(initial, _healthFilter, n => n.HealthState.ToString());
+        initial = Filter(initial, _metaFilter, GetStringMetadata);
+
+        _filteredServiceList = initial.OrderBy(n => n.Id).ToList();
+    }
+
+    /// <summary>
+    /// Keeps the items whose value contains the filter text, ignoring case.
+    /// </summary>
+    private static IEnumerable<ServiceModel> Filter(IEnumerable<ServiceModel> items, string filter, Func<ServiceModel, string?> value)
+    {
+        return string.IsNullOrEmpty(filter)
+            ? items
+            : items.Where(n => value(n)?.Contains(filter, StringComparison.InvariantCultureIgnoreCase) == true);
+    }
+
+    /// <summary>
+    /// Background color of a row.
+    /// </summary>
+    private static string GetColorFromEnabled(ServiceModel model)
+    {
+        return model.Enabled ? "white" : "lightgray";
+    }
+
+    /// <summary>
+    /// Refreshes the table when the registry changes.
+    /// </summary>
+    private void ServiceOnServiceModelListChanged(object? sender, EventArgs e)
+    {
+        // Raised from server threads: update the state inside the circuit context.
+        _ = InvokeAsync(() =>
+        {
+            UpdateList();
+            StateHasChanged();
+        });
+    }
+
+    /// <summary>
+    /// Removes the offline services.
+    /// </summary>
+    private void ClearOffline()
+    {
+        Service.Clear();
+    }
+
+}

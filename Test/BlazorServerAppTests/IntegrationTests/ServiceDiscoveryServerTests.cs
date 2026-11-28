@@ -133,23 +133,23 @@ namespace BlazorServerAppTests.IntegrationTests
             /// <summary>
             /// Called immediately after the class has been created, before it is used.
             /// </summary>
-            public Task InitializeAsync()
+            public ValueTask InitializeAsync()
             {
                 _sut.Start();
-                return Task.CompletedTask;
+                return ValueTask.CompletedTask;
             }
 
             /// <summary>
             /// Called when an object is no longer needed. Called just before <see cref="M:System.IDisposable.Dispose" />
             /// if the class also implements that.
             /// </summary>
-            public Task DisposeAsync()
+            public ValueTask DisposeAsync()
             {
                 _sut.Dispose();
                 _client.Dispose();
                 _client1.Dispose();
                 _client2.Dispose();
-                return Task.CompletedTask;
+                return ValueTask.CompletedTask;
             }
 
             #endregion

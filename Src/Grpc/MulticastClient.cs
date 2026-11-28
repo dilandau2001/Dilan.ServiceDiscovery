@@ -16,8 +16,24 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
     {
         #region FIELDS
 
+        /// <summary>
+        /// Thread that polls the sockets for incoming messages.
+        /// </summary>
         private Thread _receiverThread;
+
+        /// <summary>
+        /// Stops the current reception thread.
+        /// </summary>
+        private CancellationTokenSource _cancellation;
+
+        /// <summary>
+        /// One socket per network interface joined to the group. Guarded by lock(_clients).
+        /// </summary>
         private readonly List<UdpClient> _clients = new List<UdpClient>();
+
+        /// <summary>
+        /// Socket used to send to a specific address.
+        /// </summary>
         private readonly UdpClient _client;
 
         #endregion
@@ -92,16 +108,20 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 if (!joined)
                     return false;
 
-                _receiverThread = new Thread(ReceiveThread);
-                _receiverThread.Start();
-                
                 Enabled = true;
+
+                // Each reception thread has its own token, so a restart cannot revive the previous one.
+                _cancellation = new CancellationTokenSource();
+                var token = _cancellation.Token;
+                _receiverThread = new Thread(() => ReceiveThread(token)) { IsBackground = true };
+                _receiverThread.Start();
+
                 Logger.LogInformation($"Multicast service listening on port {port}");
 
                 return true;
             }
         }
-        
+
         /// <summary>
         /// Stop Service. If Type= RX Reception thread will close
         /// </summary>
@@ -115,40 +135,41 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                     return;
                 }
 
-                if (_receiverThread != null)
+                Enabled = false;
+                _cancellation.Cancel();
+
+                // StopService can be called from a DataReceived handler, a thread cannot wait for itself.
+                if (_receiverThread != Thread.CurrentThread)
                 {
                     _receiverThread.Join(1000);
-
-                    if (_receiverThread.IsAlive)
-                    {
-                        _receiverThread.Join(2000);
-                    }
                 }
 
-                if (!string.IsNullOrEmpty(MulticastGroup))
-                {
-                    DropMulticastGroup(IPAddress.Parse(MulticastGroup));
-                }
-
+                CloseSockets();
                 MulticastGroup = string.Empty;
-
-                // disable service
-                Enabled = false;
             }
         }
 
-        private void DropMulticastGroup(IPAddress parse)
+        /// <summary>
+        /// Closes all the group sockets.
+        /// </summary>
+        private void CloseSockets()
         {
-            foreach (var udpClient in _clients)
+            lock (_clients)
             {
-                try
-                {
-                    udpClient.DropMulticastGroup(parse);
-                }
-                catch (Exception e)
-                {
-                    Logger.LogWarning(e.Message);
-                }
+                // Closing the socket also leaves the multicast group.
+                _clients.ForEach(n => n.Dispose());
+                _clients.Clear();
+            }
+        }
+
+        /// <summary>
+        /// Snapshot of the sockets, safe to enumerate while others change the list.
+        /// </summary>
+        private UdpClient[] GetSockets()
+        {
+            lock (_clients)
+            {
+                return _clients.ToArray();
             }
         }
 
@@ -169,6 +190,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 return false;
             }
             
+            // Joining again replaces the previous sockets.
+            CloseSockets();
+
             foreach (var s in list)
             {
                 Logger.LogTrace($"Joining multicast group {multicastGroup} on network card address {s}");
@@ -204,7 +228,10 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 client.ExclusiveAddressUse = false;
                 client.Client.Bind(localPt);
                 client.JoinMulticastGroup(multicastAddress, timeToLive);
-                _clients.Add(client);
+                lock (_clients)
+                {
+                    _clients.Add(client);
+                }
             }
             catch (Exception exc)
             {
@@ -259,7 +286,10 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 
                 byte[] bytes = Encoding.ASCII.GetBytes(data);
 
-                _clients.ForEach(n=>n.Send(bytes, bytes.Length, destination));
+                foreach (var socket in GetSockets())
+                {
+                    socket.Send(bytes, bytes.Length, destination);
+                }
             }
             catch (Exception exc)
             {
@@ -274,24 +304,24 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <summary>
         /// Receiving thread. Only for UDP Rx
         /// </summary>
-        private void ReceiveThread()
+        private void ReceiveThread(CancellationToken token)
         {
             IPEndPoint sourceIp = null;
-            
-            while (Enabled)
-            {
-                foreach (var udpClient in _clients)
-                {
-                    if (udpClient.Available == 0)
-                    {
-                        continue;
-                    }
 
-                    if (!Enabled)
+            while (!token.IsCancellationRequested)
+            {
+                foreach (var udpClient in GetSockets())
+                {
+                    if (token.IsCancellationRequested)
                         break;
 
                     try
                     {
+                        if (udpClient.Available == 0)
+                        {
+                            continue;
+                        }
+
                         byte[] dataReceived = udpClient.Receive(ref sourceIp);
                         var str = Encoding.Default.GetString(dataReceived);
                         Logger.LogDebug($"Received {str} from {sourceIp}");
@@ -302,13 +332,17 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                             Source = sourceIp
                         });
                     }
+                    catch (ObjectDisposedException)
+                    {
+                        // Socket closed while stopping.
+                    }
                     catch (Exception exc)
                     {
                         Logger.LogError(exc, exc.Message);
                     }
                 }
 
-                Thread.Sleep(100);
+                token.WaitHandle.WaitOne(100);
             }
 
             Logger.LogDebug("Receiving thread finished.");
@@ -324,8 +358,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             StopService();
 
             _client.Dispose();
-            _clients.ForEach(n=>n.Dispose());
-            _clients.Clear();   
+            CloseSockets();
         }
 
         #endregion

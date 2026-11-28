@@ -10,9 +10,24 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
     /// </summary>
     public class SystemInfoMetadataProvider : IMetadataProvider
     {
+        /// <summary>
+        /// Cached values, the fixed ones are calculated once.
+        /// </summary>
         private Dictionary<string, string> _metadata;
+
+        /// <summary>
+        /// Processor time at the previous call, to compute the cpu usage.
+        /// </summary>
         private TimeSpan _previousProcessorTime;
+
+        /// <summary>
+        /// Marks the first measurement.
+        /// </summary>
         private bool _first;
+
+        /// <summary>
+        /// Moment of the previous call.
+        /// </summary>
         private DateTime _time;
 
         #region Implementation of IMetadataProvider

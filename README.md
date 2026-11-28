@@ -15,7 +15,7 @@ as it matched mine.
 - This library does not make use of Core Web app libraries to accompish its purpose. Most of discovery services out there are based on Web apps, which in the C# core world it means to have a strong dependency on Core Web app libraries and their dependency hell. You won't be able to have Full framework services and use Web Apps with updated libraries.
 - This library is coded having dependency injection in mind. Most behaviours can be configured and changed by modifying registered items in whatever injection framework you decide to use.
 - This library comes with an auto-discover logic that reduces the number of parameters to be configured.
-- This library supports SSL security.
+- This library supports SSL security and an optional api key.
 - Prepared for Dockerization
 
 
@@ -198,7 +198,7 @@ Server options are:
         /// <value>
         /// The use certificate file password.
         /// </value>
-        public string UseCertificateFilePassword { get; set; } = "dilandau2001";
+        public string UseCertificateFilePassword { get; set; } = string.Empty;
 
 ```
 
@@ -223,8 +223,8 @@ Current settings look like this:
 {
   "Logging": {
     "LogLevel": {
-      "Default": "Trace",
-      "Microsoft.AspNetCore": "Trace"
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
     }
   },
   "AllowedHosts": "*",
@@ -247,6 +247,60 @@ Current settings look like this:
 }
 
 ```
+
+### Certificates (secure connection)
+
+The gRPC server and the Blazor web use the same certificate, configured in `ServiceConfigurationOptions`:
+
+| Option | Meaning |
+|---|---|
+| `UseSecureConnection` | gRPC over TLS. If the certificate cannot be loaded the server fails to start. |
+| `UseCertificateFile` | `true`: load a pfx file. `false`: search the Personal store (CurrentUser and LocalMachine). |
+| `CertificateFilePath` | Path of the pfx. If empty, `CertificateIssuerName` + `.pfx`. |
+| `UseCertificateFilePassword` | Password of the pfx. |
+| `CertificateIssuerName` | Subject name, thumbprint or issuer name used to search the store. |
+
+Only RSA certificates are supported, and the gRPC server needs the private key to be exportable.
+The web always uses https unless `HttpsPort` is `0`.
+
+Create a self-signed certificate (no administrator needed):
+
+```powershell
+.\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString) -Trust
+```
+
+Clients must connect using a name or ip included in the certificate (add others with `-ExtraDnsNames` / `-ExtraIpAddresses`).
+Clients validate the certificate by default. `AllowInvalidCertificates = true` accepts any certificate (testing only).
+
+Never commit the password. In development use user secrets, elsewhere an environment variable:
+
+```powershell
+dotnet user-secrets --project Src/BlazorServer set "ServiceConfigurationOptions:UseCertificateFilePassword" "yourpassword"
+```
+
+### .NET Framework
+
+The library is netstandard 2.0. On .NET Framework the client uses the native Grpc.Core channel, and a server using TLS needs a certificate created with the `Microsoft Enhanced RSA and AES Cryptographic Provider` (the script does so).
+
+### Authentication (optional)
+
+- **gRPC**: set `ServiceConfigurationOptions:ApiKey` in the server and `ApiKey` in `ClientConfigurationOptions`. Use it with `UseSecureConnection`.
+- **Web**: set `WebAuthentication:UserName` and `WebAuthentication:Password` to require a login.
+
+Both are disabled while empty.
+
+### Docker
+
+Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` file next to `docker-compose.yml` and run:
+
+```powershell
+docker compose up --build
+```
+
+Optionally add `API_KEY`, `WEB_USER` and `WEB_PASSWORD` to the `.env` file.
+
+Web: https://localhost:5295, gRPC: port 6000. Auto discovery (multicast) is disabled in Docker, so clients must set `DiscoveryServerHost`.
+Any option can be overridden with environment variables such as `ServiceConfigurationOptions__Port`.
 
 ### Client side
 
@@ -360,7 +414,7 @@ Client options are the following:
         /// As a rule of thumb the issuer name usually matches the machine name, or dns of the server machine, where the server is running,
         /// and the client should reach it using this dns and not the ip. Also the certification provider authority should be trusted by the client.
         /// For Self-signed certificates you could achieve this trust by adding server certificate to the Trusted authorities in the client side.</remarks>
-        public bool AllowInvalidCertificates { get; set; } = true;
+        public bool AllowInvalidCertificates { get; set; } = false;
 ```
 
 ## API

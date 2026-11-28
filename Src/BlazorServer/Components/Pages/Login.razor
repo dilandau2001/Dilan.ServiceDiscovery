@@ -1,0 +1,33 @@
+@page "/login"
+@attribute [AllowAnonymous]
+
+<PageTitle>Log in</PageTitle>
+
+<h1>Log in</h1>
+
+@if (Error is not null)
+{
+    <p class="text-danger" role="alert">Wrong user name or password.</p>
+}
+
+<form method="post" action="login" style="max-width: 300px;">
+    <AntiforgeryToken />
+    <input type="hidden" name="returnUrl" value="@ReturnUrl" />
+    <div class="mb-3">
+        <label class="form-label" for="userName">User name</label>
+        <input class="form-control" id="userName" name="userName" autocomplete="username" required />
+    </div>
+    <div class="mb-3">
+        <label class="form-label" for="password">Password</label>
+        <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required />
+    </div>
+    <button type="submit" class="btn btn-primary">Log in</button>
+</form>
+
+@code {
+    [SupplyParameterFromQuery]
+    private string? Error { get; set; }
+
+    [SupplyParameterFromQuery]
+    private string? ReturnUrl { get; set; }
+}

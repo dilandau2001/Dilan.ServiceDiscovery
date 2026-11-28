@@ -13,6 +13,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
     public static class StaticHelpers
     {
         /// <summary>
+        /// Name of the gRPC header that carries the api key.
+        /// </summary>
+        public const string ApiKeyHeader = "x-api-key";
+
+        /// <summary>
         /// Returns all IPv4 ip addresses of on line network interfaces.
         /// </summary>
         /// <param name="networkType">Network interface type. By default Ethernet.</param>

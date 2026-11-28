@@ -3,10 +3,20 @@ using Dilan.GrpcServiceDiscovery.Grpc;
 
 namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
 {
+    /// <summary>
+    /// Bridge between the discovery server and the web pages.
+    /// </summary>
     public class ServiceDiscoveryService
     {
+        /// <summary>
+        /// The discovery server.
+        /// </summary>
         private readonly ServiceDiscoveryServer _server;
 
+        /// <summary>
+        /// Subscribes to the server and makes sure it is started.
+        /// </summary>
+        /// <param name="server">The discovery server.</param>
         public ServiceDiscoveryService(
             ServiceDiscoveryServer server)
         {

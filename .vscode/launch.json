@@ -10,7 +10,7 @@
             "request": "launch",
             "preLaunchTask": "build",
             // If you have changed target frameworks, make sure to update the program path.
-            "program": "${workspaceFolder}/Src/BlazorServer/bin/Debug/net7.0/Dilan.GrpcServiceDiscovery.BlazorServer.dll",
+            "program": "${workspaceFolder}/Src/BlazorServer/bin/Debug/net10.0/Dilan.GrpcServiceDiscovery.BlazorServer.dll",
             "args": [],
             "cwd": "${workspaceFolder}/Src/BlazorServer",
             "stopAtEntry": false,

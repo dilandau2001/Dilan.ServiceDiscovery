@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Net.Http;
+using System.Net.Security;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Timers;
 
@@ -17,16 +19,81 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
     /// </summary>
     public sealed class ServiceDiscoveryClient : IDisposable
     {
+        /// <summary>
+        /// Generated gRPC client bound to the current channel.
+        /// </summary>
         private DiscoveryService.DiscoveryServiceClient _client;
+
+        /// <summary>
+        /// Drives the connection life cycle, see BuildGraph.
+        /// </summary>
         private AsyncPassiveStateMachine<States, Events> _machine;
+
+        /// <summary>
+        /// Schedules the next registration or discovery retry.
+        /// </summary>
         private readonly Timer _tempo;
+
+        /// <summary>
+        /// Backing field of State.
+        /// </summary>
         private States _currentState;
+
+        /// <summary>
+        /// Seconds until the next registration, decided by the server.
+        /// </summary>
         private int _refreshTime;
+
+        /// <summary>
+        /// Receives the server announcements for auto discovery.
+        /// </summary>
         private readonly IMulticastClient _multicastClient;
+
+        /// <summary>
+        /// Sources of the metadata sent on each registration.
+        /// </summary>
         private readonly IEnumerable<IMetadataProvider> _metadataProviders;
+
+        /// <summary>
+        /// Server address learnt by auto discovery.
+        /// </summary>
         private string _discoveryServerHost;
+
+        /// <summary>
+        /// Server port learnt by auto discovery.
+        /// </summary>
         private int _discoveryServerPort;
+
+        /// <summary>
+        /// True while the auto discovered address must be used.
+        /// </summary>
         private bool _discoveryFound;
+
+        /// <summary>
+        /// Current channel: GrpcChannel, or Grpc.Core Channel on .NET Framework.
+        /// </summary>
+        private ChannelBase _channel;
+
+        /// <summary>
+        /// Server the next registration will be sent to.
+        /// </summary>
+        private string _targetHost;
+
+        /// <summary>
+        /// Port the next registration will be sent to.
+        /// </summary>
+        private int _targetPort;
+
+        /// <summary>
+        /// True when running on the full .NET Framework.
+        /// </summary>
+        private static readonly bool IsNetFramework =
+            RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal);
+
+        /// <summary>
+        /// Address of the current channel, null forces creating a new one.
+        /// </summary>
+        private string _channelAddress;
 
         /// <summary>
         /// Possible client states
@@ -54,6 +121,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             Connected
         }
 
+        /// <summary>
+        /// Events that move the state machine.
+        /// </summary>
         private enum Events
         {
             ConnectionRequested,
@@ -66,12 +136,12 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         /// <summary>
-        /// 
+        /// Creates a client that registers a service in the discovery server.
         /// </summary>
-        /// <param name="logger"></param>
-        /// <param name="options"></param>
-        /// <param name="multicastClient"></param>
-        /// <param name="metadataProviders"></param>
+        /// <param name="logger">Logger.</param>
+        /// <param name="options">Client configuration.</param>
+        /// <param name="multicastClient">Used for auto discovery when no server host is configured.</param>
+        /// <param name="metadataProviders">Sources of extra information sent with each registration.</param>
         public ServiceDiscoveryClient(
             ILogger<ServiceDiscoveryClient> logger,
             ClientConfigurationOptions options,
@@ -178,7 +248,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
                 try
                 {
-                    result = await _client.RegisterServiceAsync(dto);
+                    result = await _client.RegisterServiceAsync(dto, CreateHeaders());
                 }
                 catch (Exception e)
                 {
@@ -205,7 +275,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 FindServiceResponse result;
                 try
                 {
-                    result = await _client.FindServiceAsync(new FindServiceRequest { Name = serviceName, Scope = scope});
+                    result = await _client.FindServiceAsync(
+                        new FindServiceRequest { Name = serviceName ?? string.Empty, Scope = scope ?? string.Empty },
+                        CreateHeaders());
                 }
                 catch (Exception e)
                 {
@@ -241,9 +313,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             {
                 HealthState = ServiceHealth,
                 ServicePort = Options.CallbackPort,
-                ServiceName = Options.ServiceName,
-                ServiceHost = Options.ServiceAddress,
-                Scope = Options.Scope
+                ServiceName = Options.ServiceName ?? string.Empty,
+                ServiceHost = Options.ServiceAddress ?? string.Empty,
+                Scope = Options.Scope ?? string.Empty
             };
             
             dto.Metadata.Add(ExtraData);
@@ -285,6 +357,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                     .ExecuteOnEntry(AutoDiscoveringOnEnter)
                     .ExecuteOnExit(AutoDiscoveringOnExit)
                     .On(Events.AutoDiscoveringFinished).Goto(States.Connecting)
+                    .On(Events.TimerFired).Execute(StartListening)
                     .On(Events.DisconnectionRequested).Goto(States.NotConnected);
 
                 builder.In(States.Connected)
@@ -300,24 +373,42 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Stops listening for server announcements.
+        /// </summary>
         private void AutoDiscoveringOnExit()
         {
             _multicastClient.StopService();
         }
 
-        private async Task AutoDiscoveringOnEnter()
+        /// <summary>
+        /// Starts waiting for a server announcement.
+        /// </summary>
+        private void AutoDiscoveringOnEnter()
         {
             State = States.AutoDiscovering;
-            bool success = _multicastClient.StartService(Options.AutoDiscoverPort, Options.AutoDiscoverMulticastGroup);
+            StartListening();
+        }
 
-            // If unable to join a multicast group then auto-discover cannot work.
-            if (!success)
+        /// <summary>
+        /// Joins the multicast group, retrying later if no network allows it.
+        /// </summary>
+        private void StartListening()
+        {
+            _tempo.Stop();
+
+            // If unable to join a multicast group then auto-discover cannot work yet, try again later.
+            if (!_multicastClient.StartService(Options.AutoDiscoverPort, Options.AutoDiscoverMulticastGroup))
             {
-                Logger.LogError("Error. Automation was not able to join any multicast group for the autodiscovery feature. Is there any network allowing multicast?");
-                await _machine.Fire(Events.AutoDiscoveringFinished);
+                Logger.LogError("Unable to join any multicast group for the autodiscovery feature, retrying. Is there any network allowing multicast?");
+                _tempo.Interval = TimeSpan.FromSeconds(5).TotalMilliseconds;
+                _tempo.Start();
             }
         }
-        
+
+        /// <summary>
+        /// Parses a server announcement "DiscoveryServerIp=x;Port=n".
+        /// </summary>
         private void MulticastClientOnDataReceived(object sender, MulticastData e)
         {
             var split = e.Message.Split(';');
@@ -338,6 +429,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Starts the periodic registration.
+        /// </summary>
         private Task ConnectedOnEnter()
         {
             using (Logger.BeginScope(nameof(ConnectedOnEnter)))
@@ -352,6 +446,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Forgets the discovered address so it is searched again.
+        /// </summary>
         private void ConnectedOnExit()
         {
             using (Logger.BeginScope(nameof(ConnectedOnExit)))
@@ -360,6 +457,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Chooses the server (configured or discovered) and registers on it.
+        /// </summary>
         private async Task ConnectingOnEnter()
         {
             using (Logger.BeginScope(nameof(ConnectingOnEnter)))
@@ -375,56 +475,98 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 string discoveryServerHost = _discoveryFound ? _discoveryServerHost : Options.DiscoveryServerHost;
                 int discoveryServerPort = _discoveryFound ? _discoveryServerPort : Options.Port;
                 
-                if (Options.UseSecureConnection)
-                {
-                    var httpClientHandler = new HttpClientHandler();
-                    
-                    // Return `true` to allow certificates that are untrusted/invalid
-                    httpClientHandler.ServerCertificateCustomValidationCallback = (message, certificate2, arg3, arg4) =>
-                    {
-                        if (Options.AllowInvalidCertificates)
-                        {
-                            return true;
-                        }
-                        else
-                        {
-                            Logger.LogError($"Invalid Certificate: {message}, {certificate2}, {arg3}, {arg4}");
-                            return false;
-                        }
-                    };
-                    
-                    var httpClient = new HttpClient(httpClientHandler);
-
-                    var address = "https://" + discoveryServerHost + ":" + discoveryServerPort;
-                    var channel = GrpcChannel.ForAddress(
-                        address,
-                        new GrpcChannelOptions
-                        {
-                            Credentials = ChannelCredentials.SecureSsl,
-                            HttpClient = httpClient
-                        });
-            
-                    _client = new DiscoveryService.DiscoveryServiceClient(channel);
-                }
-                else
-                {
-                    var address = "http://" + discoveryServerHost + ":" + discoveryServerPort;
-                    var channel = GrpcChannel.ForAddress(
-                        address,
-                        new GrpcChannelOptions
-                        {
-                            Credentials = ChannelCredentials.Insecure
-                        });
-            
-                    _client = new DiscoveryService.DiscoveryServiceClient(channel);
-                }
-
-                
+                _targetHost = discoveryServerHost;
+                _targetPort = discoveryServerPort;
 
                 await ExecuteRegistration();
             }
         }
 
+        /// <summary>
+        /// Creates the gRPC client. The channel is reused while the address does not change.
+        /// </summary>
+        private void CreateClient(string host, int port)
+        {
+            var address = (Options.UseSecureConnection ? "https://" : "http://") + host + ":" + port;
+
+            if (_channel != null && _channelAddress == address)
+                return;
+
+            DisposeChannel();
+
+            if (IsNetFramework)
+            {
+                _channel = FrameworkChannelFactory.Create(host, port, Options.UseSecureConnection, Options.AllowInvalidCertificates);
+                _channelAddress = address;
+                _client = new DiscoveryService.DiscoveryServiceClient(_channel);
+                return;
+            }
+
+            var channelOptions = new GrpcChannelOptions
+            {
+                Credentials = ChannelCredentials.Insecure
+            };
+
+            if (Options.UseSecureConnection)
+            {
+                var httpClientHandler = new HttpClientHandler();
+
+                // Valid certificates are always accepted. Untrusted/invalid ones only if configured.
+                httpClientHandler.ServerCertificateCustomValidationCallback = (message, certificate2, chain, errors) =>
+                {
+                    if (errors == SslPolicyErrors.None || Options.AllowInvalidCertificates)
+                    {
+                        return true;
+                    }
+
+                    Logger.LogError($"Invalid Certificate: {errors}, {certificate2?.Subject}, {message?.RequestUri}");
+                    return false;
+                };
+
+                channelOptions.Credentials = ChannelCredentials.SecureSsl;
+                channelOptions.HttpClient = new HttpClient(httpClientHandler);
+                channelOptions.DisposeHttpClient = true;
+            }
+
+            _channel = GrpcChannel.ForAddress(address, channelOptions);
+            _channelAddress = address;
+            _client = new DiscoveryService.DiscoveryServiceClient(_channel);
+        }
+
+        /// <summary>
+        /// Closes the current channel.
+        /// </summary>
+        private void DisposeChannel()
+        {
+            if (_channel is Channel nativeChannel)
+            {
+                // Grpc.Core channels are closed with a shutdown.
+                nativeChannel.ShutdownAsync();
+            }
+
+            (_channel as IDisposable)?.Dispose();
+            _channel = null;
+            _channelAddress = null;
+        }
+
+        /// <summary>
+        /// gRPC headers of every call, carries the api key.
+        /// </summary>
+        private Metadata CreateHeaders()
+        {
+            var headers = new Metadata();
+
+            if (!string.IsNullOrEmpty(Options.ApiKey))
+            {
+                headers.Add(StaticHelpers.ApiKeyHeader, Options.ApiKey);
+            }
+
+            return headers;
+        }
+
+        /// <summary>
+        /// Stops the timer.
+        /// </summary>
         private Task NotConnectedOnEnter()
         {
             using (Logger.BeginScope(nameof(NotConnectedOnEnter)))
@@ -435,10 +577,24 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Registers on the server and schedules the next attempt.
+        /// </summary>
         private async Task ExecuteRegistration()
         {
             // while registering stop the timer.
             _tempo.Stop();
+
+            try
+            {
+                // Done on every attempt: creating the channel can fail while the server is not reachable.
+                CreateClient(_targetHost, _targetPort);
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, e.Message);
+            }
+
             var dto = CalculateServiceDto();
             var result = await RegisterService(dto);
 
@@ -450,6 +606,13 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             else
             {
                 _refreshTime = 5;
+
+                // The native channel pins certificates when created, build it again in the next attempt.
+                if (IsNetFramework)
+                {
+                    _channelAddress = null;
+                }
+
                 await _machine.Fire(Events.ConnectionFailed);
             }
 
@@ -458,6 +621,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         
+        /// <summary>
+        /// Logs exceptions thrown by state machine actions.
+        /// </summary>
         private void MachineOnTransitionExceptionThrown(object sender, TransitionExceptionEventArgs<States, Events> e)
         {
             Logger.LogError(e.Exception, e.Exception.Message);
@@ -476,6 +642,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             _multicastClient.DataReceived -= MulticastClientOnDataReceived;
             _machine.TransitionExceptionThrown -= MachineOnTransitionExceptionThrown;
             _tempo?.Dispose();
+            DisposeChannel();
         }
 
         #endregion
