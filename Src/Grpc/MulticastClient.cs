@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Threading;
 using Microsoft.Extensions.Logging;
 using System.Text;
@@ -27,9 +28,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private CancellationTokenSource _cancellation;
 
         /// <summary>
-        /// One socket per network interface joined to the group. Guarded by lock(_clients).
+        /// Sockets joined to the group, each with the addresses of the interfaces it joined on.
+        /// One per interface on Windows, a single one elsewhere. Guarded by lock(_clients).
         /// </summary>
-        private readonly List<UdpClient> _clients = new List<UdpClient>();
+        private readonly List<KeyValuePair<UdpClient, IPAddress[]>> _clients =
+            new List<KeyValuePair<UdpClient, IPAddress[]>>();
 
         /// <summary>
         /// Socket used to send to a specific address.
@@ -157,7 +160,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             lock (_clients)
             {
                 // Closing the socket also leaves the multicast group.
-                _clients.ForEach(n => n.Dispose());
+                _clients.ForEach(n => n.Key.Dispose());
                 _clients.Clear();
             }
         }
@@ -165,7 +168,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <summary>
         /// Snapshot of the sockets, safe to enumerate while others change the list.
         /// </summary>
-        private UdpClient[] GetSockets()
+        private KeyValuePair<UdpClient, IPAddress[]>[] GetSockets()
         {
             lock (_clients)
             {
@@ -193,48 +196,78 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             // Joining again replaces the previous sockets.
             CloseSockets();
 
-            foreach (var s in list)
+            var addresses = list.Select(IPAddress.Parse).ToArray();
+
+            // Windows receives multicast on a socket bound to the interface address. Linux and macOS do not:
+            // they need a socket bound to Any, joined on each interface.
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                Logger.LogTrace($"Joining multicast group {multicastGroup} on network card address {s}");
-                JoinMulticastGroup(multicastGroup, rxPort, timeToLive, s);
+                foreach (var address in addresses)
+                {
+                    JoinOnInterfaces(multicastGroup, new IPEndPoint(address, rxPort), timeToLive, new[] { address });
+                }
+            }
+            else
+            {
+                JoinOnInterfaces(multicastGroup, new IPEndPoint(IPAddress.Any, rxPort), timeToLive, addresses);
             }
 
-            return true;
+            return GetSockets().Length > 0;
         }
 
         /// <summary>
-        /// Join to a listening multicast group
+        /// Creates a socket and joins the group on each of the given interfaces.
+        /// The interface must be explicit: otherwise the system picks one by its routing table,
+        /// which may not even be connected.
         /// </summary>
-        /// <param name="multicastGroup"></param>
-        /// <param name="rxPort">multicast receiving port</param>
-        /// <param name="timeToLive">Time to live. Number of network jumps a multicast packet can do </param>
-        /// <param name="localIp"></param>
-        private void JoinMulticastGroup(string multicastGroup, int rxPort, int timeToLive, string localIp)
+        /// <param name="multicastGroup">Group to join.</param>
+        /// <param name="bindTo">Local end point of the socket.</param>
+        /// <param name="timeToLive">Time to live. Number of network jumps a multicast packet can do.</param>
+        /// <param name="interfaces">Addresses of the network interfaces to join on.</param>
+        private void JoinOnInterfaces(string multicastGroup, IPEndPoint bindTo, int timeToLive, IPAddress[] interfaces)
         {
-            try
-            {   
-                IPEndPoint localPt = new IPEndPoint(IPAddress.Any, rxPort);
-                IPAddress multicastAddress = IPAddress.Parse(multicastGroup);
+            UdpClient client = null;
 
-                if (!string.IsNullOrEmpty(localIp))
-                {
-                    var localAddress = IPAddress.Parse(localIp);
-                    localPt = new IPEndPoint(localAddress, rxPort);
-                }
-                
-                UdpClient client = new UdpClient();
+            try
+            {
+                var group = IPAddress.Parse(multicastGroup);
+                client = new UdpClient();
                 client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 client.EnableBroadcast = true;
                 client.ExclusiveAddressUse = false;
-                client.Client.Bind(localPt);
-                client.JoinMulticastGroup(multicastAddress, timeToLive);
+                client.Client.Bind(bindTo);
+                client.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, timeToLive);
+
+                var joined = new List<IPAddress>();
+
+                foreach (var address in interfaces)
+                {
+                    try
+                    {
+                        Logger.LogTrace($"Joining multicast group {multicastGroup} on network card address {address}");
+                        client.JoinMulticastGroup(group, address);
+                        joined.Add(address);
+                    }
+                    catch (SocketException exc)
+                    {
+                        Logger.LogWarning($"Cannot join {multicastGroup} on {address}: {exc.Message}");
+                    }
+                }
+
+                if (!joined.Any())
+                {
+                    client.Dispose();
+                    return;
+                }
+
                 lock (_clients)
                 {
-                    _clients.Add(client);
+                    _clients.Add(new KeyValuePair<UdpClient, IPAddress[]>(client, joined.ToArray()));
                 }
             }
             catch (Exception exc)
             {
+                client?.Dispose();
                 Logger.LogError(exc, exc.Message);
             }
         }
@@ -288,7 +321,13 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
                 foreach (var socket in GetSockets())
                 {
-                    socket.Send(bytes, bytes.Length, destination);
+                    // Send through every joined interface, one at a time.
+                    foreach (var localAddress in socket.Value)
+                    {
+                        socket.Key.Client.SetSocketOption(
+                            SocketOptionLevel.IP, SocketOptionName.MulticastInterface, localAddress.GetAddressBytes());
+                        socket.Key.Send(bytes, bytes.Length, destination);
+                    }
                 }
             }
             catch (Exception exc)
@@ -310,7 +349,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
             while (!token.IsCancellationRequested)
             {
-                foreach (var udpClient in GetSockets())
+                foreach (var udpClient in GetSockets().Select(n => n.Key))
                 {
                     if (token.IsCancellationRequested)
                         break;

@@ -148,6 +148,40 @@ namespace BlazorServerAppTests.IntegrationTests
             Assert.True(double.Parse(second.TrimEnd('%')) > 0, second);
         }
 
+        [Theory]
+        [InlineData("239.1.2.3")]
+        [InlineData("239.255.10.20")]
+        public void MulticastReachesGroupsOtherThanTheLinkLocalOnes(string group)
+        {
+            // Environments without multicast cannot run this: check with the default group first.
+            Assert.SkipUnless(Delivers("224.0.0.100"), "Multicast is not available here.");
+
+            Assert.True(Delivers(group));
+        }
+
+        private bool Delivers(string group)
+        {
+            using var receiver = new MulticastClient(_loggerProvider.CreateLogger<MulticastClient>());
+            using var sender = new MulticastClient(_loggerProvider.CreateLogger<MulticastClient>());
+            var port = StaticHelpers.GetAvailablePort(8700);
+            using var received = new ManualResetEventSlim();
+            receiver.DataReceived += (_, e) =>
+            {
+                if (e.Message == group)
+                {
+                    received.Set();
+                }
+            };
+
+            if (!receiver.StartService(port, group) || !sender.JoinMulticastGroup(group, port))
+                return false;
+
+            sender.Send(group, port);
+            var result = received.Wait(TimeSpan.FromSeconds(3), TestContext.Current.CancellationToken);
+            receiver.StopService();
+            return result;
+        }
+
         [Fact]
         public void StopServiceIsFastAndCanBeRestarted()
         {
