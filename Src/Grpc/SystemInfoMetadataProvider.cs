@@ -21,12 +21,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private TimeSpan _previousProcessorTime;
 
         /// <summary>
-        /// Marks the first measurement.
-        /// </summary>
-        private bool _first;
-
-        /// <summary>
-        /// Moment of the previous call.
+        /// Moment of the previous call, default before the first one.
         /// </summary>
         private DateTime _time;
 
@@ -59,28 +54,21 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             string s = $"{memory:N2}";
             _metadata["MemoryMb"] = s;
 
-            // Add consumed CPU
-            if (_first)
+            // Add consumed CPU since the previous call. The first call has nothing to compare with.
+            var currentProcessorTime = p.TotalProcessorTime;
+            var currentTime = DateTime.UtcNow;
+            var totalPassed = (currentTime - _time).TotalMilliseconds;
+            var cpu = 0.0;
+
+            if (_time != default(DateTime) && totalPassed > 0)
             {
-                _time = DateTime.Now;
-                _previousProcessorTime = p.TotalProcessorTime;
-                _first = false;
-                _metadata["Cpu"] = "0%";
-            }
-            else
-            {
-                var currentProcessorTime = p.TotalProcessorTime;
-                var currentTime = DateTime.Now;
-                var totalPassed = (currentTime - _time).TotalMilliseconds;
                 var cpuUsed = (currentProcessorTime - _previousProcessorTime).TotalMilliseconds;
-                var resultCpu = cpuUsed * 100 / (Environment.ProcessorCount * totalPassed);
-                string cpu = $"{resultCpu:N2}%";
-                _metadata["Cpu"] = cpu;
-
-                _previousProcessorTime = currentProcessorTime;
-                _time = currentTime;
+                cpu = cpuUsed * 100 / (Environment.ProcessorCount * totalPassed);
             }
 
+            _metadata["Cpu"] = $"{cpu:N2}%";
+            _previousProcessorTime = currentProcessorTime;
+            _time = currentTime;
 
             return _metadata;
         }

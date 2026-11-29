@@ -27,36 +27,23 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             if (!secure)
                 return new Channel(host, port, ChannelCredentials.Insecure);
 
+            // Grpc.Core neither reads the Windows stores nor can skip validation, and given several roots with the
+            // same subject (a renewed certificate) it may pick the wrong one. So Windows decides: read what the
+            // server presents, validate it if required, and trust exactly that chain.
+            var presented = GetServerCertificates(host, port, out var serverName, out var errors);
+
             if (!allowInvalidCertificates)
             {
-                // Grpc.Core does not read the Windows stores by itself, pass it the trusted roots.
-                return new Channel(host, port, new SslCredentials(ToPem(GetTrustedRoots())));
+                if (errors != SslPolicyErrors.None)
+                    throw new InvalidOperationException($"Invalid certificate of {host}:{port}: {errors}");
+
+                return new Channel(host, port, new SslCredentials(ToPem(presented)));
             }
 
-            // Grpc.Core cannot skip validation, so trust exactly what the server presents right now.
-            var presented = GetServerCertificates(host, port, out var serverName);
+            // The name may not match, check against the name the certificate was issued for.
             var options = new[] { new ChannelOption("grpc.ssl_target_name_override", serverName) };
 
             return new Channel(host, port, new SslCredentials(ToPem(presented)), options);
-        }
-
-        /// <summary>
-        /// Trusted root certificates of the user and of the machine.
-        /// </summary>
-        private static IEnumerable<X509Certificate2> GetTrustedRoots()
-        {
-            foreach (var location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
-            {
-                using (var store = new X509Store(StoreName.Root, location))
-                {
-                    store.Open(OpenFlags.ReadOnly);
-
-                    foreach (var certificate in store.Certificates)
-                    {
-                        yield return certificate;
-                    }
-                }
-            }
         }
 
         /// <summary>
@@ -65,16 +52,19 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <param name="host">Server name or ip.</param>
         /// <param name="port">Server port.</param>
         /// <param name="serverName">Name the certificate was issued for.</param>
+        /// <param name="errors">Result of the Windows validation, including the host name.</param>
         /// <returns>The presented chain.</returns>
-        private static IEnumerable<X509Certificate2> GetServerCertificates(string host, int port, out string serverName)
+        private static IEnumerable<X509Certificate2> GetServerCertificates(string host, int port, out string serverName,
+            out SslPolicyErrors errors)
         {
             var certificates = new List<X509Certificate2>();
             string name = null;
+            var result = SslPolicyErrors.RemoteCertificateNotAvailable;
 
             try
             {
                 using (var tcp = new TcpClient(host, port))
-                using (var ssl = new SslStream(tcp.GetStream(), false, (sender, certificate, chain, errors) =>
+                using (var ssl = new SslStream(tcp.GetStream(), false, (sender, certificate, chain, policyErrors) =>
                        {
                            foreach (var element in chain.ChainElements)
                            {
@@ -82,6 +72,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                            }
 
                            name = new X509Certificate2(certificate).GetNameInfo(X509NameType.DnsName, false);
+                           result = policyErrors;
                            return true;
                        }))
                 {
@@ -95,6 +86,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
 
             serverName = name ?? host;
+            errors = result;
             return certificates;
         }
 

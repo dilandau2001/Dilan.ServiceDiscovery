@@ -56,4 +56,4 @@ if ($Trust) {
 Write-Host "Certificate $($cert.Thumbprint) created."
 Write-Host "  Names : $($dnsNames -join ', '), $($ips -join ', ')"
 Write-Host "  Pfx   : $((Resolve-Path $PfxPath).Path)"
-Write-Host "Set UseCertificateFilePassword (or the CERT_PASSWORD variable for Docker) to the password you typed."
+Write-Host "Keep the password out of the sources: dotnet user-secrets (UseCertificateFilePassword), or CERT_PASSWORD in .env for Docker. Rebuild so the new pfx is copied to bin."

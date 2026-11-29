@@ -131,6 +131,24 @@ namespace BlazorServerAppTests.IntegrationTests
         }
 
         [Fact]
+        public void CpuUsageIsMeasuredBetweenCalls()
+        {
+            var provider = new SystemInfoMetadataProvider();
+            var first = provider.GetMetadata()["Cpu"];
+
+            // Keep a processor busy so there is something to measure.
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < 500)
+            {
+            }
+
+            var second = provider.GetMetadata()["Cpu"];
+
+            Assert.Equal(0.0, double.Parse(first.TrimEnd('%')));
+            Assert.True(double.Parse(second.TrimEnd('%')) > 0, second);
+        }
+
+        [Fact]
         public void StopServiceIsFastAndCanBeRestarted()
         {
             using var multicast = new MulticastClient(_loggerProvider.CreateLogger<MulticastClient>());

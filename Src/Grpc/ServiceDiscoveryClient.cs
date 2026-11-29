@@ -96,6 +96,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private string _channelAddress;
 
         /// <summary>
+        /// True when the last registration call was rejected because of the api key.
+        /// </summary>
+        private bool _rejectedByServer;
+
+        /// <summary>
         /// Possible client states
         /// </summary>
         public enum States
@@ -246,12 +251,20 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             {
                 RegisterServiceResponse result;
 
+                _rejectedByServer = false;
+
                 try
                 {
                     result = await _client.RegisterServiceAsync(dto, CreateHeaders());
                 }
                 catch (Exception e)
                 {
+                    if (e is RpcException rpc && rpc.StatusCode == StatusCode.Unauthenticated)
+                    {
+                        _rejectedByServer = true;
+                        Logger.LogError("The discovery server rejected the api key.");
+                    }
+
                     result = new RegisterServiceResponse
                     {
                         Error = e.Message
@@ -493,6 +506,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 return;
 
             DisposeChannel();
+            Logger.LogDebug("Creating channel to " + address);
 
             if (IsNetFramework)
             {
@@ -608,7 +622,8 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 _refreshTime = 5;
 
                 // The native channel pins certificates when created, build it again in the next attempt.
-                if (IsNetFramework)
+                // Not needed when the server answered and only rejected the call.
+                if (IsNetFramework && !_rejectedByServer)
                 {
                     _channelAddress = null;
                 }
