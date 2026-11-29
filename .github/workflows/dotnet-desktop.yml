@@ -10,6 +10,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     name: CI Build
+    # The coverage comment needs to write on the pull request.
+    permissions:
+      contents: read
+      pull-requests: write
     steps:
     - name: Checkout
       uses: actions/checkout@v2.5.0
@@ -50,7 +54,8 @@ jobs:
 
     - name: Add Coverage PR Comment
       uses: marocchino/sticky-pull-request-comment@v2
-      if: github.event_name == 'pull_request'
+      # Pull requests from forks only get a read only token.
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
       with:
         recreate: true
         path: code-coverage-results.md
