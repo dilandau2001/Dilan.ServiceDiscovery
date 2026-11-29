@@ -313,6 +313,8 @@ must be kept between deployments.
 
 ### Docker
 
+New to Docker? Follow the step by step guide in [HowToDocker.md](HowToDocker.md).
+
 Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` file next to `docker-compose.yml` and run:
 
 ```powershell
