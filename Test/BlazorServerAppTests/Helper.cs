@@ -8,7 +8,7 @@
         /// <typeparam name="T"></typeparam>
         /// <param name="logger">The logger.</param>
         /// <param name="outputHelper">The output helper.</param>
-        public static void ConfigureLogger<T>(Mock<ILogger<T>> logger, ITestOutputHelper outputHelper)
+        public static void ConfigureLogger<T>(Mock<ILogger<T>> logger, ITestOutputHelper outputHelper) where T : notnull
         {
             logger.Setup(x => x.Log(
                     It.IsAny<LogLevel>(),

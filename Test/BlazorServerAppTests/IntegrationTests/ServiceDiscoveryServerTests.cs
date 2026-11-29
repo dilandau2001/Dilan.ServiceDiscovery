@@ -116,7 +116,7 @@ namespace BlazorServerAppTests.IntegrationTests
 
                 // Act
                 await _client.Stop();
-                await Task.Delay(TimeSpan.FromSeconds(_sut.Options.TimeOutInSeconds + 5));
+                await Task.Delay(TimeSpan.FromSeconds(_sut.Options.TimeOutInSeconds + 5), TestContext.Current.CancellationToken);
                 
                 var res = await _client.FindService(_client.Options.ServiceName);
 
