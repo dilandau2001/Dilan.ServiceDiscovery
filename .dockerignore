@@ -24,4 +24,5 @@
 LICENSE
 README.md
 **/*.pfx
+**/web-settings
 **/history.log

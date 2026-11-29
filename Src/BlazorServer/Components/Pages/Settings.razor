@@ -1,0 +1,667 @@
+@page "/settings"
+@* Rendered on the server for each request (no circuit): every change is an http post that goes through
+   authentication and antiforgery checks. *@
+@attribute [ExcludeFromInteractiveRouting]
+@using System.ComponentModel.DataAnnotations
+@using System.Net
+@using System.Security.Cryptography
+@using System.Security.Cryptography.X509Certificates
+@using Microsoft.AspNetCore.Authentication
+@using Dilan.GrpcServiceDiscovery.Grpc
+@inject ServerSettings Server
+@inject SettingsAccess Access
+@inject ServiceConfigurationOptions Options
+@inject WebAuthenticationOptions Authentication
+@inject NavigationManager Navigation
+
+<PageTitle>Settings - Service Discovery</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1>Settings</h1>
+        <p>Changes made here are saved in the server and win over the configuration files.</p>
+    </div>
+</div>
+
+<div class="settings-page">
+    @if (_message is not null)
+    {
+        <div class="notice notice-ok" role="status">@_message</div>
+    }
+    @if (_error is not null)
+    {
+        <div class="notice notice-bad" role="alert">@_error</div>
+    }
+    @if (Server.StartupProblem is not null)
+    {
+        <div class="notice notice-bad">
+            The saved network settings were ignored when the server started: @Server.StartupProblem
+            Correct them below or restore the configuration values.
+        </div>
+    }
+    @if (Server.RestartPending)
+    {
+        <div class="notice notice-warn">
+            There are network or certificate changes waiting: <strong>restart the server</strong> to apply them.
+        </div>
+    }
+
+    @if (!_canEdit)
+    {
+        <section class="card form-card">
+            <h2>Unlock the settings</h2>
+            <p class="help">
+                There is no web login, so settings can only be changed from the server machine. From another machine,
+                type the code written in the server log when it started (in Docker: <code>docker compose logs</code>).
+            </p>
+            <EditForm Model="Unlock" FormName="unlock" OnValidSubmit="UnlockSettings">
+                <div class="field">
+                    <label for="code">Code</label>
+                    <InputText id="code" class="input" @bind-Value="Unlock!.Code" autocomplete="off" />
+                </div>
+                <button type="submit" class="button">Unlock</button>
+            </EditForm>
+        </section>
+    }
+    else
+    {
+        <section class="card form-card">
+            <h2>Api key for clients</h2>
+            <p class="help">
+                A shared password between this server and the services that register in it. While it is set, a client
+                without it cannot register nor ask for services. Clients put it in
+                <code>ClientConfigurationOptions.ApiKey</code>. Applies immediately.
+            </p>
+            <p>
+                Now: <strong>@(string.IsNullOrEmpty(Options.ApiKey) ? "not required" : "required")</strong>
+                @if (!Options.UseSecureConnection)
+                {
+                    <span class="warning">TLS is off, so the key travels in clear text.</span>
+                }
+            </p>
+
+            @if (_newApiKey is not null)
+            {
+                <div class="notice notice-warn">
+                    Copy the new key now, it is not shown again: <code class="secret">@_newApiKey</code>
+                </div>
+            }
+
+            @if (Locked(SettingsKeys.ApiKey))
+            {
+                @LockedNote(SettingsKeys.ApiKey)
+            }
+            else
+            {
+                <EditForm Model="Key" FormName="apikey" OnValidSubmit="SaveApiKey">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+                    <div class="field">
+                        <label for="apikey">Your own key</label>
+                        <InputText id="apikey" type="password" class="input" @bind-Value="Key!.Value" autocomplete="new-password" />
+                    </div>
+                    <div class="buttons">
+                        <button type="submit" class="button" name="Key.Action" value="generate">Generate a key</button>
+                        <button type="submit" class="button" name="Key.Action" value="save">Save my key</button>
+                        <button type="submit" class="button" name="Key.Action" value="remove">Stop requiring a key</button>
+                    </div>
+                    <p class="help">Clients using the previous key stop registering as soon as you change it.</p>
+                </EditForm>
+            }
+        </section>
+
+        <section class="card form-card">
+            <h2>Web login</h2>
+            <p class="help">
+                Asks for a user and password to see or change anything in this web. Without it, anyone who reaches the
+                web can disable or remove services. Applies immediately and closes the other open sessions.
+            </p>
+            <p>Now: <strong>@(Authentication.Enabled ? $"required, user '{Authentication.UserName}'" : "not required")</strong></p>
+
+            @if (Locked(SettingsKeys.WebUserName))
+            {
+                @LockedNote(SettingsKeys.WebUserName)
+            }
+            else
+            {
+                <EditForm Model="Login" FormName="login" OnValidSubmit="SaveLogin">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+                    <div class="fields">
+                        <div class="field">
+                            <label for="user">User name</label>
+                            <InputText id="user" class="input" @bind-Value="Login!.UserName" autocomplete="username" />
+                        </div>
+                        <div class="field">
+                            <label for="password">New password (8 or more characters)</label>
+                            <InputText id="password" type="password" class="input" @bind-Value="Login!.Password" autocomplete="new-password" />
+                        </div>
+                        <div class="field">
+                            <label for="repeat">Repeat the password</label>
+                            <InputText id="repeat" type="password" class="input" @bind-Value="Login!.Repeat" autocomplete="new-password" />
+                        </div>
+                    </div>
+                    <div class="buttons">
+                        <button type="submit" class="button" name="Login.Action" value="save">Save login</button>
+                        @if (Authentication.Enabled)
+                        {
+                            <button type="submit" class="button" name="Login.Action" value="remove">Remove the login</button>
+                        }
+                    </div>
+                </EditForm>
+            }
+        </section>
+
+        <section class="card form-card">
+            <h2>Registration times</h2>
+            <p class="help">How often services report and when they are given up. Applies immediately.</p>
+            <EditForm Model="Times" FormName="times" OnValidSubmit="SaveTimes">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="fields">
+                    <div class="field">
+                        <label for="refresh">Refresh time (seconds)</label>
+                        <InputNumber id="refresh" class="input" @bind-Value="Times!.Refresh" readonly="@Locked(SettingsKeys.RefreshTime)" />
+                        <span class="help">How often each service registers again.</span>
+                    </div>
+                    <div class="field">
+                        <label for="timeout">Time out (seconds)</label>
+                        <InputNumber id="timeout" class="input" @bind-Value="Times!.TimeOut" readonly="@Locked(SettingsKeys.TimeOut)" />
+                        <span class="help">Without news for this long, a service is offline. Must be longer than the refresh time.</span>
+                    </div>
+                </div>
+                @LockedNote(SettingsKeys.RefreshTime, SettingsKeys.TimeOut)
+                <div class="buttons">
+                    <button type="submit" class="button">Save times</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="card form-card">
+            <h2>Auto discovery</h2>
+            <p class="help">
+                The server announces itself on the local network (UDP multicast), so clients without a configured host
+                find it. It does not work from inside Docker. Applies immediately.
+            </p>
+            <EditForm Model="Discovery" FormName="discovery" OnValidSubmit="SaveDiscovery">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <label class="check">
+                    <InputCheckbox @bind-Value="Discovery!.Enabled" disabled="@Locked(SettingsKeys.AutoDiscover)" />
+                    Announce this server
+                </label>
+                <div class="fields">
+                    <div class="field">
+                        <label for="group">Multicast group</label>
+                        <InputText id="group" class="input" @bind-Value="Discovery!.Group" readonly="@Locked(SettingsKeys.MulticastGroup)" />
+                        <span class="help">224.0.0.0 to 239.255.255.255. Clients must use the same.</span>
+                    </div>
+                    <div class="field">
+                        <label for="mport">Multicast port</label>
+                        <InputNumber id="mport" class="input" @bind-Value="Discovery!.Port" readonly="@Locked(SettingsKeys.MulticastPort)" />
+                        <span class="help">Clients must use the same.</span>
+                    </div>
+                    <div class="field">
+                        <label for="freq">Every (seconds)</label>
+                        <InputNumber id="freq" class="input" @bind-Value="Discovery!.Frequency" readonly="@Locked(SettingsKeys.MulticastFrequency)" />
+                        <span class="help">Time between announcements.</span>
+                    </div>
+                </div>
+                @LockedNote(SettingsKeys.AutoDiscover, SettingsKeys.MulticastGroup, SettingsKeys.MulticastPort, SettingsKeys.MulticastFrequency)
+                <div class="buttons">
+                    <button type="submit" class="button">Save auto discovery</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="card form-card">
+            <h2>Ports, TLS and certificate</h2>
+            <p class="help">
+                These are read when the server starts: <strong>restart it after saving</strong>. They are checked before
+                saving and, if the server still could not start with them, they are ignored so this web stays reachable.
+                The last resort is deleting <code>@Server.Store.FilePath</code>.
+            </p>
+            <EditForm Model="Network" FormName="network" OnValidSubmit="SaveNetwork">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="fields">
+                    <div class="field">
+                        <label for="grpc">gRPC port</label>
+                        <InputNumber id="grpc" class="input" @bind-Value="Network!.GrpcPort" readonly="@Locked(SettingsKeys.GrpcPort)" />
+                        <span class="help">Where clients connect. Changing it means changing the clients.</span>
+                    </div>
+                    <div class="field">
+                        <label for="https">Web HTTPS port</label>
+                        <InputNumber id="https" class="input" @bind-Value="Network!.HttpsPort" readonly="@Locked(SettingsKeys.HttpsPort)" />
+                        <span class="help">0 disables HTTPS.</span>
+                    </div>
+                    <div class="field">
+                        <label for="http">Web HTTP port</label>
+                        <InputNumber id="http" class="input" @bind-Value="Network!.HttpPort" readonly="@Locked(SettingsKeys.HttpPort)" />
+                        <span class="help">Redirects to HTTPS when it is enabled.</span>
+                    </div>
+                </div>
+
+                <label class="check">
+                    <InputCheckbox @bind-Value="Network!.UseTls" disabled="@Locked(SettingsKeys.UseTls)" />
+                    Encrypt gRPC with TLS (clients need <code>UseSecureConnection</code> to match)
+                </label>
+
+                <div class="fields">
+                    <div class="field">
+                        <label for="source">Certificate comes from</label>
+                        <InputSelect id="source" class="input" @bind-Value="Network!.FromFile" disabled="@Locked(SettingsKeys.UseCertificateFile)">
+                            <option value="false">Windows certificate store</option>
+                            <option value="true">A pfx file</option>
+                        </InputSelect>
+                    </div>
+                    <div class="field">
+                        <label for="name">Store: certificate name or thumbprint</label>
+                        <InputText id="name" class="input" list="certificates" @bind-Value="Network!.CertificateName" readonly="@Locked(SettingsKeys.CertificateName)" />
+                        <datalist id="certificates">
+                            @foreach (var certificate in _certificates)
+                            {
+                                <option value="@certificate"></option>
+                            }
+                        </datalist>
+                        <span class="help">Searched in the Personal store of the server user and of the machine.</span>
+                    </div>
+                    <div class="field">
+                        <label for="path">File: path of the pfx</label>
+                        <InputText id="path" class="input" @bind-Value="Network!.CertificatePath" readonly="@Locked(SettingsKeys.CertificatePath)" />
+                        <span class="help">A path in the server. Relative paths start at the application folder.</span>
+                    </div>
+                    <div class="field">
+                        <label for="certpassword">File: password</label>
+                        <InputText id="certpassword" type="password" class="input" @bind-Value="Network!.CertificatePassword"
+                                   readonly="@Locked(SettingsKeys.CertificatePassword)" autocomplete="new-password" />
+                        <span class="help">Leave empty to keep the current one.</span>
+                    </div>
+                </div>
+                @LockedNote(SettingsKeys.Network)
+                <div class="buttons">
+                    <button type="submit" class="button" name="Network.Action" value="save">Check and save</button>
+                    @if (Server.Store.IsSet(SettingsKeys.Network))
+                    {
+                        <button type="submit" class="button" name="Network.Action" value="reset">Restore configuration values</button>
+                    }
+                </div>
+            </EditForm>
+        </section>
+    }
+</div>
+
+@code {
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = default!;
+
+    // One model per form, filled with the posted values only for the form that was submitted.
+    [SupplyParameterFromForm(FormName = "unlock")] private UnlockModel? Unlock { get; set; }
+    [SupplyParameterFromForm(FormName = "apikey")] private ApiKeyModel? Key { get; set; }
+    [SupplyParameterFromForm(FormName = "login")] private LoginModel? Login { get; set; }
+    [SupplyParameterFromForm(FormName = "times")] private TimesModel? Times { get; set; }
+    [SupplyParameterFromForm(FormName = "discovery")] private DiscoveryModel? Discovery { get; set; }
+    [SupplyParameterFromForm(FormName = "network")] private NetworkModel? Network { get; set; }
+
+    private bool _canEdit;
+    private string? _message;
+    private string? _error;
+    private string? _newApiKey;
+    private List<string> _certificates = new();
+
+    // Message after a redirection. A code and not a text, so a link cannot show arbitrary messages.
+    [SupplyParameterFromQuery(Name = "done")]
+    private string? Done { get; set; }
+
+    protected override void OnInitialized()
+    {
+        _message = Done switch
+        {
+            "login" => "Login saved. The web now asks for it.",
+            "login-removed" => "The web no longer asks for a login.",
+            _ => null
+        };
+        _canEdit = Access.CanEdit(Http);
+        Unlock ??= new UnlockModel();
+        Key ??= new ApiKeyModel();
+        Login ??= new LoginModel { UserName = Authentication.UserName };
+        Times ??= new TimesModel { Refresh = Options.RefreshTimeInSeconds, TimeOut = Options.TimeOutInSeconds };
+        Discovery ??= new DiscoveryModel
+        {
+            Enabled = Options.EnableAutoDiscover,
+            Group = Options.AutoDiscoverMulticastGroup,
+            Port = Options.AutoDiscoverPort,
+            Frequency = Options.AutoDiscoverFreq
+        };
+        Network ??= CurrentNetwork();
+        _certificates = StoreCertificateNames();
+    }
+
+    private void UnlockSettings()
+    {
+        if (Access.TryUnlock(Http, Unlock!.Code))
+        {
+            _canEdit = true;
+            _message = "Settings unlocked for one hour in this browser.";
+        }
+        else
+        {
+            _error = "Wrong code.";
+        }
+    }
+
+    private async Task SaveApiKey()
+    {
+        if (!_canEdit)
+            return;
+
+        // Secrets typed in a form are never sent back in the page.
+        var posted = Key!;
+        Key = new ApiKeyModel();
+
+        var value = posted.Action switch
+        {
+            "generate" => Convert.ToBase64String(RandomNumberGenerator.GetBytes(24)).Replace('+', '-').Replace('/', '_'),
+            "remove" => string.Empty,
+            _ => posted.Value?.Trim() ?? string.Empty
+        };
+
+        if (posted.Action == "save" && (value.Length < 8 || value.Any(c => c is < ' ' or > '~')))
+        {
+            _error = "The key needs 8 or more characters, without accents or control characters.";
+            return;
+        }
+
+        await Save(new Dictionary<string, string> { [SettingsKeys.ApiKey] = value });
+        _newApiKey = posted.Action == "generate" ? value : null;
+        _message = value.Length == 0 ? "Clients no longer need an api key." : "Api key saved and already required.";
+    }
+
+    private async Task SaveLogin()
+    {
+        if (!_canEdit)
+            return;
+
+        var posted = Login!;
+        Login = new LoginModel { UserName = posted.UserName };
+
+        if (posted.Action == "remove")
+        {
+            await Save(new Dictionary<string, string>
+            {
+                [SettingsKeys.WebUserName] = string.Empty,
+                [SettingsKeys.WebPassword] = string.Empty,
+                [SettingsKeys.WebPasswordHash] = string.Empty
+            });
+            await Http.SignOutAsync();
+            Navigation.NavigateTo("settings?done=login-removed");
+            return;
+        }
+
+        var user = posted.UserName?.Trim() ?? string.Empty;
+        var password = posted.Password ?? string.Empty;
+
+        if (user.Length == 0 || password.Length < 8)
+        {
+            _error = "Write a user name and a password of 8 or more characters.";
+            return;
+        }
+
+        if (password != posted.Repeat)
+        {
+            _error = "The two passwords are not the same.";
+            return;
+        }
+
+        await Save(new Dictionary<string, string>
+        {
+            [SettingsKeys.WebUserName] = user,
+            [SettingsKeys.WebPassword] = string.Empty,
+            [SettingsKeys.WebPasswordHash] = WebAuthenticationOptions.Hash(password)
+        });
+
+        // Whoever sets the login stays logged in. The page is loaded again: the antiforgery tokens of this
+        // one belong to the previous identity and its forms would be rejected.
+        await Http.SignInWebAsync(Authentication);
+        Navigation.NavigateTo("settings?done=login");
+    }
+
+    private async Task SaveTimes()
+    {
+        if (!_canEdit)
+            return;
+
+        if (Times!.TimeOut <= Times.Refresh)
+        {
+            _error = "The time out must be longer than the refresh time.";
+            return;
+        }
+
+        await Save(new Dictionary<string, string>
+        {
+            [SettingsKeys.RefreshTime] = Times.Refresh.ToString(),
+            [SettingsKeys.TimeOut] = Times.TimeOut.ToString()
+        });
+        _message = "Times saved.";
+    }
+
+    private async Task SaveDiscovery()
+    {
+        if (!_canEdit)
+            return;
+
+        if (!IPAddress.TryParse(Discovery!.Group, out var address) ||
+            address.GetAddressBytes() is not { Length: 4 } bytes || bytes[0] is < 224 or > 239)
+        {
+            _error = "The multicast group must be an address between 224.0.0.0 and 239.255.255.255.";
+            return;
+        }
+
+        await Save(new Dictionary<string, string>
+        {
+            [SettingsKeys.AutoDiscover] = Discovery.Enabled.ToString(),
+            [SettingsKeys.MulticastGroup] = address.ToString(),
+            [SettingsKeys.MulticastPort] = Discovery.Port.ToString(),
+            [SettingsKeys.MulticastFrequency] = Discovery.Frequency.ToString()
+        });
+        _message = "Auto discovery saved.";
+    }
+
+    private void SaveNetwork()
+    {
+        if (!_canEdit)
+            return;
+
+        if (Network!.Action == "reset")
+        {
+            Server.Store.Reset(SettingsKeys.Network);
+            Network = CurrentNetwork();
+            _message = "The configuration values will be used.";
+            return;
+        }
+
+        var current = Server.SavedNetwork;
+        var typedPassword = Network.CertificatePassword;
+        Network.CertificatePassword = null;
+
+        // Locked values keep what the environment says, whatever was posted.
+        T Pick<T>(string key, T posted, T kept) => Locked(key) ? kept : posted;
+
+        var candidate = new NetworkSettings(
+            Pick(SettingsKeys.HttpPort, Network.HttpPort, current.HttpPort),
+            Pick(SettingsKeys.HttpsPort, Network.HttpsPort, current.HttpsPort),
+            Pick(SettingsKeys.GrpcPort, Network.GrpcPort, current.GrpcPort),
+            Pick(SettingsKeys.UseTls, Network.UseTls, current.UseTls),
+            Pick(SettingsKeys.UseCertificateFile, Network.FromFile, current.UseCertificateFile),
+            Pick(SettingsKeys.CertificateName, Network.CertificateName?.Trim() ?? string.Empty, current.CertificateName),
+            Pick(SettingsKeys.CertificatePath, Network.CertificatePath?.Trim() ?? string.Empty, current.CertificatePath),
+            Pick(SettingsKeys.CertificatePassword,
+                string.IsNullOrEmpty(typedPassword) ? current.CertificatePassword : typedPassword,
+                current.CertificatePassword));
+
+        // The ports this server is listening on are busy because of itself.
+        var problem = candidate.FindProblem(Started.Network.HttpPort, Started.Network.HttpsPort, Started.Network.GrpcPort);
+
+        if (problem is not null)
+        {
+            _error = "Not saved. " + problem;
+            return;
+        }
+
+        var changes = new Dictionary<string, string>
+        {
+            [SettingsKeys.HttpPort] = candidate.HttpPort.ToString(),
+            [SettingsKeys.HttpsPort] = candidate.HttpsPort.ToString(),
+            [SettingsKeys.GrpcPort] = candidate.GrpcPort.ToString(),
+            [SettingsKeys.UseTls] = candidate.UseTls.ToString(),
+            [SettingsKeys.UseCertificateFile] = candidate.UseCertificateFile.ToString(),
+            [SettingsKeys.CertificateName] = candidate.CertificateName,
+            [SettingsKeys.CertificatePath] = candidate.CertificatePath
+        };
+
+        if (!string.IsNullOrEmpty(typedPassword))
+        {
+            changes[SettingsKeys.CertificatePassword] = candidate.CertificatePassword;
+        }
+
+        Server.Store.Set(changes);
+        Network = CurrentNetwork();
+        _message = Server.RestartPending
+            ? "Saved. Restart the server to apply it."
+            : "Saved. Nothing differs from what the server is using.";
+    }
+
+    [Inject]
+    private StartupState Started { get; set; } = default!;
+
+    private async Task Save(IReadOnlyDictionary<string, string> changes)
+    {
+        Server.Store.Set(changes);
+        await Server.ApplyAsync();
+    }
+
+    private NetworkModel CurrentNetwork()
+    {
+        var saved = Server.SavedNetwork;
+
+        return new NetworkModel
+        {
+            HttpPort = saved.HttpPort,
+            HttpsPort = saved.HttpsPort,
+            GrpcPort = saved.GrpcPort,
+            UseTls = saved.UseTls,
+            FromFile = saved.UseCertificateFile,
+            CertificateName = saved.CertificateName,
+            CertificatePath = saved.CertificatePath
+        };
+    }
+
+    private bool Locked(string key) => Server.Store.IsLocked(key);
+
+    // Explains why some fields cannot be changed.
+    private RenderFragment LockedNote(params string[] keys) => builder =>
+    {
+        var locked = keys.Where(Locked).Select(n => n.Replace(":", "__")).ToList();
+
+        if (locked.Count == 0)
+            return;
+
+        builder.OpenElement(0, "p");
+        builder.AddAttribute(1, "class", "help locked");
+        builder.AddContent(2, $"Fixed by environment variables or arguments, change them there: {string.Join(", ", locked)}.");
+        builder.CloseElement();
+    };
+
+    // Names of the certificates with private key, offered as suggestions.
+    private static List<string> StoreCertificateNames()
+    {
+        var names = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var location in new[] { StoreLocation.CurrentUser, StoreLocation.LocalMachine })
+        {
+            try
+            {
+                using var store = new X509Store(StoreName.My, location);
+                store.Open(OpenFlags.ReadOnly | OpenFlags.OpenExistingOnly);
+                names.UnionWith(store.Certificates
+                    .Where(n => n.HasPrivateKey)
+                    .Select(n => n.GetNameInfo(X509NameType.SimpleName, false)));
+            }
+            catch (CryptographicException)
+            {
+                // The store does not exist on this platform.
+            }
+        }
+
+        return names.ToList();
+    }
+
+    private sealed class UnlockModel
+    {
+        public string? Code { get; set; }
+    }
+
+    private sealed class ApiKeyModel
+    {
+        [StringLength(200)]
+        public string? Value { get; set; }
+
+        public string? Action { get; set; }
+    }
+
+    private sealed class LoginModel
+    {
+        [StringLength(100)]
+        public string? UserName { get; set; }
+
+        [StringLength(200)]
+        public string? Password { get; set; }
+
+        public string? Repeat { get; set; }
+
+        public string? Action { get; set; }
+    }
+
+    private sealed class TimesModel
+    {
+        [Range(1, 3600, ErrorMessage = "The refresh time goes from 1 to 3600 seconds.")]
+        public int Refresh { get; set; }
+
+        [Range(2, 86400, ErrorMessage = "The time out goes from 2 to 86400 seconds.")]
+        public int TimeOut { get; set; }
+    }
+
+    private sealed class DiscoveryModel
+    {
+        public bool Enabled { get; set; }
+
+        public string? Group { get; set; }
+
+        [Range(1, 65535, ErrorMessage = "The multicast port goes from 1 to 65535.")]
+        public int Port { get; set; }
+
+        [Range(1, 3600, ErrorMessage = "Announcements go every 1 to 3600 seconds.")]
+        public int Frequency { get; set; }
+    }
+
+    private sealed class NetworkModel
+    {
+        public int HttpPort { get; set; }
+
+        public int HttpsPort { get; set; }
+
+        public int GrpcPort { get; set; }
+
+        public bool UseTls { get; set; }
+
+        public bool FromFile { get; set; }
+
+        public string? CertificateName { get; set; }
+
+        public string? CertificatePath { get; set; }
+
+        public string? CertificatePassword { get; set; }
+
+        public string? Action { get; set; }
+    }
+}

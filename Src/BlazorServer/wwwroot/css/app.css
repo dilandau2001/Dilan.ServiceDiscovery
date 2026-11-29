@@ -552,6 +552,90 @@ details dd {
     color: var(--bad);
 }
 
+/* ---------- settings ---------- */
+.settings-page {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    max-width: 860px;
+}
+
+.form-card {
+    padding: 18px 20px;
+}
+
+.form-card p {
+    margin: 6px 0 12px;
+}
+
+.help {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.fields {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    align-items: start;
+    gap: 0 14px;
+}
+
+.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.input[readonly],
+.input:disabled {
+    background: var(--off-soft);
+    color: var(--muted);
+}
+
+.notice {
+    padding: 10px 14px;
+    border-radius: 8px;
+}
+
+.notice-ok {
+    background: var(--ok-soft);
+    color: var(--ok);
+}
+
+.notice-warn {
+    background: var(--warn-soft);
+    color: var(--warn);
+}
+
+.notice-bad,
+.validation-errors {
+    background: var(--bad-soft);
+    color: var(--bad);
+}
+
+.validation-errors {
+    padding: 8px 14px 8px 30px;
+    border-radius: 8px;
+}
+
+.warning,
+.locked {
+    color: var(--warn);
+}
+
+.secret {
+    user-select: all;
+    word-break: break-all;
+}
+
 /* ---------- blazor ---------- */
 #blazor-error-ui {
     display: none;

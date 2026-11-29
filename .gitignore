@@ -361,5 +361,8 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# settings saved from the web
+web-settings/
+
 # docker compose secrets
 .env

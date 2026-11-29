@@ -1,0 +1,35 @@
+@implements IDisposable
+@inject ServerSettings Settings
+@inject NavigationManager Navigation
+
+@* Pages already open must not keep working when the login changes: they stop showing their content
+   (removing its event handlers) and reload, which asks for the new login. *@
+@if (!_expired)
+{
+    @ChildContent
+}
+
+@code {
+    private bool _expired;
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    protected override void OnInitialized() => Settings.SecurityChanged += OnSecurityChanged;
+
+    public void Dispose() => Settings.SecurityChanged -= OnSecurityChanged;
+
+    private void OnSecurityChanged(object? sender, EventArgs e)
+    {
+        // A static page (such as settings) is rendered once: nothing to protect there.
+        if (!RendererInfo.IsInteractive)
+            return;
+
+        _ = InvokeAsync(() =>
+        {
+            _expired = true;
+            StateHasChanged();
+            Navigation.Refresh(forceReload: true);
+        });
+    }
+}

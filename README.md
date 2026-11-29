@@ -299,6 +299,18 @@ The library is netstandard 2.0. On .NET Framework the client uses the native Grp
 
 Both are disabled while empty.
 
+### Settings page
+
+The web has a **Settings** page for the api key, the web login, registration times, auto discovery, ports, TLS and
+certificate. They are saved in `web-settings/` next to the application (secrets encrypted, the password hashed), which
+must be kept between deployments.
+
+- Priority: environment variables and command line, then the Settings page, then the configuration files.
+- Ports, TLS and certificate apply after a restart. If the server cannot start with them, they are ignored.
+- Without a web login, settings can only be changed from the server machine, or with the code written in the log.
+- Behind a reverse proxy on the same machine every request looks local: enable the web login.
+- To start over, delete `web-settings/web-settings.json`.
+
 ### Docker
 
 Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` file next to `docker-compose.yml` and run:

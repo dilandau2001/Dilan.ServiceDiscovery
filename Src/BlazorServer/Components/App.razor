@@ -26,9 +26,7 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    // Login and error pages are plain server rendered pages: they need the http request.
+    // Pages marked with [ExcludeFromInteractiveRouting] (settings, login, error) need the http request.
     private IComponentRenderMode? PageRenderMode =>
-        HttpContext.Request.Path.StartsWithSegments("/login") || HttpContext.Request.Path.StartsWithSegments("/Error")
-            ? null
-            : RenderMode.InteractiveServer;
+        HttpContext.AcceptsInteractiveRouting() ? RenderMode.InteractiveServer : null;
 }

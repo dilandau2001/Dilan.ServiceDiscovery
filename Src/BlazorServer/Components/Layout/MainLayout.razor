@@ -4,6 +4,8 @@
     <NavMenu />
 
     <main class="content">
-        @Body
+        <SessionGuard>
+            @Body
+        </SessionGuard>
     </main>
 </div>

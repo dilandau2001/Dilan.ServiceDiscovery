@@ -10,6 +10,8 @@ EXPOSE 5294 5295 6000
 ENV ASPNETCORE_HTTP_PORTS=""
 # Owned by the app user so a volume mounted here keeps the data protection keys between restarts.
 RUN mkdir -p /home/app/.aspnet/DataProtection-Keys && chown -R $APP_UID /home/app/.aspnet
+# Settings saved from the web, mount a volume here to keep them.
+RUN mkdir -p /app/web-settings && chown -R $APP_UID /app/web-settings
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src

@@ -28,7 +28,9 @@ services:
     volumes:
       - ${CERT_FILE:-./Src/BlazorServer/dilan.serviceDiscovery.pfx}:/certs/server.pfx:ro
       - dataprotection:/home/app/.aspnet/DataProtection-Keys
+      - websettings:/app/web-settings
     restart: unless-stopped
 
 volumes:
   dataprotection:
+  websettings:

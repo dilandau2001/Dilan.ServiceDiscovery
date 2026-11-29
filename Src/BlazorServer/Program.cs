@@ -9,23 +9,46 @@ var builder = WebApplication.CreateBuilder(args);
 // In a published application it does nothing.
 builder.WebHost.UseStaticWebAssets();
 
-// Read the configuration from the builder so environment variables can override appsettings (needed for Docker).
-var options = new ServiceConfigurationOptions();
-builder.Configuration
-    .GetSection(nameof(ServiceConfigurationOptions))
-    .Bind(options);
+// Settings changed from the web override the configuration files. Environment variables and arguments override both.
+var store = new SettingsStore(
+    builder.Configuration,
+    new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build(),
+    builder.Configuration["SettingsFolder"] ?? Path.Combine(builder.Environment.ContentRootPath, "web-settings"));
 
-var httpPort = builder.Configuration.GetValue("HttpPort", 5294);
+// Safety net: if network settings saved from the web would prevent starting, ignore them so the web
+// stays reachable to fix them. Security settings (api key and login) are never ignored.
+var network = NetworkSettings.From(store.Effective());
+string? startupProblem = null;
+
+if (store.IsSet(SettingsKeys.Network))
+{
+    startupProblem = network.FindProblem();
+
+    if (startupProblem != null)
+    {
+        store.Ignore(SettingsKeys.Network);
+        network = NetworkSettings.From(store.Effective());
+    }
+}
+
+// The effective configuration includes environment variables (Docker) and what was saved from the web.
+var effective = store.Effective();
+var options = new ServiceConfigurationOptions();
+effective.GetSection(nameof(ServiceConfigurationOptions)).Bind(options);
+var authentication = WebAuthenticationOptions.From(effective);
+
+var httpPort = network.HttpPort;
 
 // HttpsPort = 0 disables https for the web.
-var httpsPort = builder.Configuration.GetValue("HttpsPort", 5295);
+var httpsPort = network.HttpsPort;
 
 // Configure logger
 builder.Logging.AddConsole();
 
 // Add services to the container.
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-var authentication = builder.AddWebAuthentication();
+builder.AddWebAuthentication(authentication);
+
 // The discovery gRPC service is hosted by ASP.NET Core. The same instance keeps the state shown in the web.
 builder.Services.AddGrpc();
 builder.Services.AddSingleton<ServiceDiscoveryServer>();
@@ -33,6 +56,10 @@ builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IServerManagerLogic, ServerManagerLogic>();
 builder.Services.AddSingleton<ServiceDiscoveryService>();
 builder.Services.AddSingleton<IMulticastClient, MulticastClient>();
+builder.Services.AddSingleton(store);
+builder.Services.AddSingleton(new StartupState(network, startupProblem));
+builder.Services.AddSingleton<ServerSettings>();
+builder.Services.AddSingleton<SettingsAccess>();
 
 if (httpsPort > 0)
 {
@@ -43,7 +70,7 @@ builder.WebHost.ConfigureKestrel(opt =>
 {
     // One certificate (file or certificate store) for the web and gRPC. Only loaded if something needs it,
     // and it fails instead of falling back to plain text.
-    var certificate = httpsPort > 0 || options.UseSecureConnection
+    var certificate = network.NeedsCertificate
         ? CertificateExporter.LoadServerCertificate(options)
         : null;
 
@@ -56,7 +83,7 @@ builder.WebHost.ConfigureKestrel(opt =>
 
     // gRPC needs HTTP/2, so it has its own port. Without TLS there is no protocol negotiation and the port
     // must be HTTP/2 only. With TLS, HTTP/1.1 is also accepted so that connections which only read the
-    // certificate (.NET Framework clients allowing invalid ones) are not logged as errors.
+    // certificate (.NET Framework clients) are not logged as errors.
     opt.ListenAnyIP(options.Port, listenOptions =>
     {
         if (options.UseSecureConnection)
@@ -74,12 +101,23 @@ builder.WebHost.ConfigureKestrel(opt =>
 // Build container
 var app = builder.Build();
 
+if (startupProblem != null)
+{
+    app.Logger.LogError(
+        "The network settings saved from the web have been ignored: {Problem} File: {File}", startupProblem, store.FilePath);
+}
+
 // Announce the server for auto discovery. Kestrel hosts the service, so Start() is not called.
 app.Services.GetRequiredService<ServiceDiscoveryServer>().StartAutoDiscovery();
 
 if (!string.IsNullOrEmpty(options.ApiKey) && !options.UseSecureConnection)
 {
     app.Logger.LogWarning("ApiKey is configured without UseSecureConnection: the key travels in clear text.");
+}
+
+if (authentication.Enabled && httpsPort <= 0)
+{
+    app.Logger.LogWarning("Web authentication without https: the password travels in clear text.");
 }
 
 // Configure the HTTP request pipeline.
@@ -113,34 +151,31 @@ if (httpsPort > 0)
     app.UseWhen(context => context.Connection.LocalPort != options.Port, web => web.UseHttpsRedirection());
 }
 
-if (authentication.Enabled)
-{
-    app.UseAuthentication();
-    app.UseAuthorization();
-}
-
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 app.MapStaticAssets();
 app.MapGrpcService<ServiceDiscoveryServer>();
 
-var pages = app.MapRazorComponents<App>().AddInteractiveServerRenderMode();
-
-if (authentication.Enabled)
-{
-    pages.RequireAuthorization();
-    app.MapWebAuthentication(authentication);
-
-    if (httpsPort <= 0)
-    {
-        app.Logger.LogWarning("Web authentication without https: the password travels in clear text.");
-    }
-}
+app.MapRazorComponents<App>()
+    .AddInteractiveServerRenderMode()
+    .RequireAuthorization(WebAuthenticationExtensions.Policy);
+app.MapWebAuthentication(authentication);
 
 // Kestrel logs addresses such as http://[::]:5294, which browsers cannot open.
 app.Lifetime.ApplicationStarted.Register(() =>
+{
     app.Logger.LogInformation(
         "Open the web at {Url} (port {GrpcPort} is only for gRPC clients)",
         httpsPort > 0 ? $"https://localhost:{httpsPort}" : $"http://localhost:{httpPort}",
-        options.Port));
+        options.Port);
+
+    if (!authentication.Enabled)
+    {
+        app.Logger.LogInformation(
+            "No web login. To change settings from another machine use the code {Code}",
+            app.Services.GetRequiredService<SettingsAccess>().SetupCode);
+    }
+});
 
 app.Run();
