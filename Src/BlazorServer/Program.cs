@@ -5,6 +5,10 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Serve css and js also when running the exe from the build output outside Development.
+// In a published application it does nothing.
+builder.WebHost.UseStaticWebAssets();
+
 // Read the configuration from the builder so environment variables can override appsettings (needed for Docker).
 var options = new ServiceConfigurationOptions();
 builder.Configuration
@@ -131,5 +135,12 @@ if (authentication.Enabled)
         app.Logger.LogWarning("Web authentication without https: the password travels in clear text.");
     }
 }
+
+// Kestrel logs addresses such as http://[::]:5294, which browsers cannot open.
+app.Lifetime.ApplicationStarted.Register(() =>
+    app.Logger.LogInformation(
+        "Open the web at {Url} (port {GrpcPort} is only for gRPC clients)",
+        httpsPort > 0 ? $"https://localhost:{httpsPort}" : $"http://localhost:{httpPort}",
+        options.Port));
 
 app.Run();
