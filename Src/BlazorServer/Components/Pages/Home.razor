@@ -1,6 +1,141 @@
 ﻿@page "/"
+@using Dilan.GrpcServiceDiscovery.Grpc
+@inherits LiveServicesComponent
+@inject ServiceConfigurationOptions Options
+@inject WebAuthenticationOptions Authentication
 
-<PageTitle>Index</PageTitle>
+<PageTitle>Dashboard - Service Discovery</PageTitle>
 
-<h1>Dilan Service Discovery</h1>
+@{
+    var services = Services.ToList();
+}
 
+<div class="page-header">
+    <div>
+        <h1>Dashboard</h1>
+        <p>Live status of the discovery server.</p>
+    </div>
+</div>
+
+<div class="stats">
+    <div class="card stat">
+        <span class="stat-label">Registered</span>
+        <span class="stat-value">@services.Count</span>
+    </div>
+    <div class="card stat stat-ok">
+        <span class="stat-label">Healthy</span>
+        <span class="stat-value">@services.Count(n => n.HealthState == EnumServiceHealth.Healthy)</span>
+    </div>
+    <div class="card stat stat-bad">
+        <span class="stat-label">Unhealthy or starting</span>
+        <span class="stat-value">@services.Count(n => n.HealthState is EnumServiceHealth.Unhealthy or EnumServiceHealth.Starting)</span>
+    </div>
+    <div class="card stat stat-off">
+        <span class="stat-label">Offline</span>
+        <span class="stat-value">@services.Count(n => n.HealthState == EnumServiceHealth.Offline)</span>
+    </div>
+</div>
+
+<div class="columns">
+    <section class="card">
+        <div class="card-header">
+            <h2>Services by name</h2>
+            <a href="services">View all instances</a>
+        </div>
+
+        @if (services.Count == 0)
+        {
+            <div class="empty">No service has registered yet. Point a client to port @Options.Port.</div>
+        }
+        else
+        {
+            <div class="table-scroll">
+                <table class="table">
+                    <thead>
+                    <tr>
+                        <th>Service</th>
+                        <th>Instances</th>
+                        <th>Available</th>
+                        <th>Principal</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var group in services.GroupBy(n => n.ServiceName, StringComparer.OrdinalIgnoreCase))
+                    {
+                        var available = group.Count(n => n.Enabled && n.HealthState == EnumServiceHealth.Healthy);
+                        var principals = group.Where(n => n.Principal).Select(n => $"{n.Address}:{n.Port}").ToList();
+
+                        <tr @key="group.Key">
+                            <td class="name">@group.Key</td>
+                            <td>@group.Count()</td>
+                            <td>
+                                <span class="@(available == 0 ? "badge badge-bad" : available < group.Count() ? "badge badge-warn" : "badge badge-ok")">
+                                    @available of @group.Count()
+                                </span>
+                            </td>
+                            <td>
+                                @if (principals.Count == 0)
+                                {
+                                    <span class="muted">none</span>
+                                }
+                                else
+                                {
+                                    <code>@string.Join(", ", principals)</code>
+                                }
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </section>
+
+    <section class="card">
+        <div class="card-header">
+            <h2>Server</h2>
+        </div>
+        <dl class="settings">
+            <div>
+                <dt>gRPC port</dt>
+                <dd><code>@Options.Port</code></dd>
+            </div>
+            <div>
+                <dt>gRPC encryption</dt>
+                <dd><span class="@OnOff(Options.UseSecureConnection)">@(Options.UseSecureConnection ? "TLS" : "None")</span></dd>
+            </div>
+            <div>
+                <dt>gRPC api key</dt>
+                <dd><span class="@OnOff(!string.IsNullOrEmpty(Options.ApiKey))">@(string.IsNullOrEmpty(Options.ApiKey) ? "Not required" : "Required")</span></dd>
+            </div>
+            <div>
+                <dt>Web login</dt>
+                <dd><span class="@OnOff(Authentication.Enabled)">@(Authentication.Enabled ? "Required" : "Not required")</span></dd>
+            </div>
+            <div>
+                <dt>Auto discovery</dt>
+                <dd>
+                    @if (Options.EnableAutoDiscover)
+                    {
+                        <code>@Options.AutoDiscoverMulticastGroup:@Options.AutoDiscoverPort</code>
+                    }
+                    else
+                    {
+                        <span class="muted">Disabled</span>
+                    }
+                </dd>
+            </div>
+            <div>
+                <dt>Refresh / time out</dt>
+                <dd>@Options.RefreshTimeInSeconds s / @Options.TimeOutInSeconds s</dd>
+            </div>
+        </dl>
+    </section>
+</div>
+
+@code {
+    /// <summary>
+    /// Green badge for an active protection, amber for a missing one.
+    /// </summary>
+    private static string OnOff(bool active) => active ? "badge badge-ok" : "badge badge-warn";
+}

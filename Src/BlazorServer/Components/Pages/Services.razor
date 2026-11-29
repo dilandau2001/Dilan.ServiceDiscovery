@@ -1,182 +1,132 @@
 ﻿@page "/services"
 @using Dilan.GrpcServiceDiscovery.Grpc
-@implements IDisposable
-@inject ServiceDiscoveryService Service
+@inherits LiveServicesComponent
 
-<PageTitle>Services</PageTitle>
+<PageTitle>Services - Service Discovery</PageTitle>
 
-<h1>Services lists</h1>
-<p>This table shows real time status of registered clients.</p>
+@{
+    var all = Services.ToList();
+    var shown = all.Where(Matches).ToList();
+    var offline = all.Count(n => n.HealthState == EnumServiceHealth.Offline);
+}
 
-<p>Click here to clean offline services.
-    <button @onclick="ClearOffline">
-        Clear
+<div class="page-header">
+    <div>
+        <h1>Services</h1>
+        <p>Real time status of the registered instances.</p>
+    </div>
+    <button class="button" @onclick="Service.Clear" disabled="@(offline == 0)">
+        Clear offline (@offline)
     </button>
-</p>
+</div>
 
-<table class="table">
-    <thead>
-    <tr>
-        <th>Service Name</th>
-        <th>Address</th>
-        <th>Port</th>
-        <th>Scope</th>
-        <th>Health</th>
-        <th>Metadata</th>
-        <th>Last Update</th>
-        <th>Principal</th>
-        <th>Enabled</th>
-    </tr>
-    </thead>
-    <tbody>
+<section class="card">
+    <div class="card-header">
+        <input class="input search" type="search" aria-label="Search services"
+               placeholder="Search name, address, port, scope or metadata"
+               @bind="_search" @bind:event="oninput" />
 
-    <tr>
-        <td><input style="width: 150px;" id="serviceFilter" @bind="_serviceNameFilter" @bind:after="UpdateList" placeholder="Service Name Filter" /></td>
-        <td><input style="width: 150px;" id="addressFilter" @bind="_addressFilter" @bind:after="UpdateList" placeholder="Address Filter" /></td>
-        <td><input style="width: 100px;" id="portFilter" @bind="_portFilter" @bind:after="UpdateList" placeholder="Port Filter" /></td>
-        <td><input style="width: 100px;" id="scopeFilter" @bind="_scopeFilter" @bind:after="UpdateList" placeholder="Scope Filter" /></td>
-        <td><input style="width: 100px;" id="healthFilter" @bind="_healthFilter" @bind:after="UpdateList" placeholder="Health Filter" /></td>
-        <td><input id="metaFilter" @bind="_metaFilter" @bind:after="UpdateList" placeholder="Metadata Filter" /></td>
-        <td></td>
-        <td></td>
-        <td></td>
-    </tr>
+        <div class="segments" role="group" aria-label="Filter by health">
+            <button type="button" class="segment" aria-pressed="@Pressed(null)" @onclick="() => _health = null">All</button>
+            @foreach (var health in Enum.GetValues<EnumServiceHealth>())
+            {
+                <button type="button" class="segment" aria-pressed="@Pressed(health)" @onclick="() => _health = health">@health</button>
+            }
+        </div>
+    </div>
 
-    @foreach (var item in _filteredServiceList)
+    @if (shown.Count == 0)
     {
-        <tr @key="item.Id" style="background: @GetColorFromEnabled(item)">
-            <td>@item.ServiceName</td>
-            <td>@item.Address</td>
-            <td>@item.Port</td>
-            <td>@item.Scope</td>
-            <td style="background: @GetColorFromHealthState(item)">@item.HealthState</td>
-            <td><pre>@GetStringMetadata(item)</pre></td>
-            <td>@item.LastRefreshTime.LocalDateTime</td>
-            <td>@item.Principal</td>
-            <td><input type="checkbox" @bind="item.Enabled" /></td>
-        </tr>
+        <div class="empty">@(all.Count == 0 ? "No service has registered yet." : "No service matches the filters.")</div>
     }
-    </tbody>
-</table>
+    else
+    {
+        <div class="table-scroll">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th>Service</th>
+                    <th>Endpoint</th>
+                    <th>Scope</th>
+                    <th>Health</th>
+                    <th>Last seen</th>
+                    <th>Metadata</th>
+                    <th>Enabled</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var item in shown)
+                {
+                    <tr @key="item.Id" class="@(item.Enabled ? null : "disabled-row")">
+                        <td class="name">
+                            @item.ServiceName
+                            @if (item.Principal)
+                            {
+                                <span class="tag" title="This instance holds the principal token of its service and scope">Principal</span>
+                            }
+                        </td>
+                        <td><code>@item.Address:@item.Port</code></td>
+                        <td>@item.Scope</td>
+                        <td><span class="@BadgeClass(item.HealthState)">@item.HealthState</span></td>
+                        <td class="nowrap" title="@item.LastRefreshTime.LocalDateTime">@Ago(item.LastRefreshTime)</td>
+                        <td>
+                            @if (item.Metadata is { Count: > 0 })
+                            {
+                                <details>
+                                    <summary>@item.Metadata.Count values</summary>
+                                    <dl>
+                                        @foreach (var pair in item.Metadata.OrderBy(n => n.Key))
+                                        {
+                                            <dt>@pair.Key</dt>
+                                            <dd>@pair.Value</dd>
+                                        }
+                                    </dl>
+                                </details>
+                            }
+                        </td>
+                        <td>
+                            <label class="switch">
+                                <input type="checkbox" role="switch" aria-label="Enable @item.ServiceName at @item.Address:@item.Port" @bind="item.Enabled" />
+                            </label>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
 
 @code {
+    /// <summary>
+    /// Text typed in the search box.
+    /// </summary>
+    private string _search = string.Empty;
 
     /// <summary>
-    /// Text typed in each column filter.
+    /// Selected health filter, null shows every state.
     /// </summary>
-    private string _serviceNameFilter = string.Empty;
-    private string _addressFilter= string.Empty;
-    private string _portFilter = string.Empty;
-    private string _scopeFilter = string.Empty;
-    private string _healthFilter = string.Empty;
-    private string _metaFilter = string.Empty;
+    private EnumServiceHealth? _health;
 
     /// <summary>
-    /// Services shown in the table.
+    /// Value of the aria-pressed attribute of a filter button.
     /// </summary>
-    private List<ServiceModel> _filteredServiceList = new List<ServiceModel>();
-
+    private string Pressed(EnumServiceHealth? health) => _health == health ? "true" : "false";
 
     /// <summary>
-    /// Subscribes to changes and loads the current list.
+    /// True when a service passes the health filter and contains the searched text.
     /// </summary>
-    protected override void OnInitialized()
+    private bool Matches(ServiceModel item)
     {
-        Service.ServiceModelListChanged += ServiceOnServiceModelListChanged;
-        UpdateList();
+        if (_health is not null && item.HealthState != _health)
+            return false;
+
+        if (string.IsNullOrWhiteSpace(_search))
+            return true;
+
+        var values = new[] { item.ServiceName, $"{item.Address}:{item.Port}", item.Scope }
+            .Concat(item.Metadata?.Select(n => $"{n.Key}={n.Value}") ?? Enumerable.Empty<string>());
+
+        return values.Any(n => n?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true);
     }
-
-    /// <summary>
-    /// Unsubscribes, otherwise the service would keep every closed page alive.
-    /// </summary>
-    public void Dispose()
-    {
-        Service.ServiceModelListChanged -= ServiceOnServiceModelListChanged;
-    }
-
-    /// <summary>
-    /// One metadata entry per line.
-    /// </summary>
-    private static string GetStringMetadata(ServiceModel model)
-    {
-        return model.Metadata is null ? string.Empty : string.Join("\n", model.Metadata);
-    }
-
-    /// <summary>
-    /// Background color of the health cell.
-    /// </summary>
-    private static string GetColorFromHealthState(ServiceModel model)
-    {
-        switch (model.HealthState)
-        {
-            case EnumServiceHealth.Healthy:
-                return "lightgreen";
-            case EnumServiceHealth.Unhealthy:
-                return "lightcoral";
-            case EnumServiceHealth.Offline:
-                return "gray";
-            case EnumServiceHealth.Starting:
-                return "lightyellow";
-
-            default:
-                return "white";
-        }
-    }
-
-    /// <summary>
-    /// Applies the filters to the current services.
-    /// </summary>
-    private void UpdateList()
-    {
-        var initial = Service.ServiceDictionary.Values.AsEnumerable();
-
-        initial = Filter(initial, _serviceNameFilter, n => n.ServiceName);
-        initial = Filter(initial, _addressFilter, n => n.Address);
-        initial = Filter(initial, _portFilter, n => n.Port.ToString());
-        initial = Filter(initial, _scopeFilter, n => n.Scope);
-        initial = Filter(initial, _healthFilter, n => n.HealthState.ToString());
-        initial = Filter(initial, _metaFilter, GetStringMetadata);
-
-        _filteredServiceList = initial.OrderBy(n => n.Id).ToList();
-    }
-
-    /// <summary>
-    /// Keeps the items whose value contains the filter text, ignoring case.
-    /// </summary>
-    private static IEnumerable<ServiceModel> Filter(IEnumerable<ServiceModel> items, string filter, Func<ServiceModel, string?> value)
-    {
-        return string.IsNullOrEmpty(filter)
-            ? items
-            : items.Where(n => value(n)?.Contains(filter, StringComparison.InvariantCultureIgnoreCase) == true);
-    }
-
-    /// <summary>
-    /// Background color of a row.
-    /// </summary>
-    private static string GetColorFromEnabled(ServiceModel model)
-    {
-        return model.Enabled ? "white" : "lightgray";
-    }
-
-    /// <summary>
-    /// Refreshes the table when the registry changes.
-    /// </summary>
-    private void ServiceOnServiceModelListChanged(object? sender, EventArgs e)
-    {
-        // Raised from server threads: update the state inside the circuit context.
-        _ = InvokeAsync(() =>
-        {
-            UpdateList();
-            StateHasChanged();
-        });
-    }
-
-    /// <summary>
-    /// Removes the offline services.
-    /// </summary>
-    private void ClearOffline()
-    {
-        Service.Clear();
-    }
-
 }

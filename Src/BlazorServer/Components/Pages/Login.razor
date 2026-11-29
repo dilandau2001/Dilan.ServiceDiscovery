@@ -1,33 +1,40 @@
 @page "/login"
+@layout CenteredLayout
 @attribute [AllowAnonymous]
 
-<PageTitle>Log in</PageTitle>
+<PageTitle>Log in - Service Discovery</PageTitle>
 
-<h1>Log in</h1>
+<h1>Service Discovery</h1>
 
 @if (Error is not null)
 {
-    <p class="text-danger" role="alert">Wrong user name or password.</p>
+    <p class="alert" role="alert">Wrong user name or password.</p>
 }
 
-<form method="post" action="login" style="max-width: 300px;">
+<form method="post" action="login">
     <AntiforgeryToken />
     <input type="hidden" name="returnUrl" value="@ReturnUrl" />
-    <div class="mb-3">
-        <label class="form-label" for="userName">User name</label>
-        <input class="form-control" id="userName" name="userName" autocomplete="username" required />
+    <div class="field">
+        <label for="userName">User name</label>
+        <input class="input" id="userName" name="userName" autocomplete="username" required />
     </div>
-    <div class="mb-3">
-        <label class="form-label" for="password">Password</label>
-        <input class="form-control" id="password" name="password" type="password" autocomplete="current-password" required />
+    <div class="field">
+        <label for="password">Password</label>
+        <input class="input" id="password" name="password" type="password" autocomplete="current-password" required />
     </div>
-    <button type="submit" class="btn btn-primary">Log in</button>
+    <button type="submit" class="button button-primary">Log in</button>
 </form>
 
 @code {
+    /// <summary>
+    /// Set by the login endpoint after a failed attempt.
+    /// </summary>
     [SupplyParameterFromQuery]
     private string? Error { get; set; }
 
+    /// <summary>
+    /// Page to go back to after logging in.
+    /// </summary>
     [SupplyParameterFromQuery]
     private string? ReturnUrl { get; set; }
 }

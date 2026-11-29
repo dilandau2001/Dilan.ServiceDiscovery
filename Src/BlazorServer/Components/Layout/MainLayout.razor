@@ -1,29 +1,9 @@
 @inherits LayoutComponentBase
-@inject WebAuthenticationOptions Authentication
 
-<PageTitle>Dilan.GrpcServiceDiscovery.BlazorServer</PageTitle>
+<div class="shell">
+    <NavMenu />
 
-<div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
-
-    <main>
-        <div class="top-row px-4">
-            @if (Authentication.Enabled)
-            {
-                <AuthorizeView>
-                    <form method="post" action="logout">
-                        <AntiforgeryToken />
-                        <button type="submit" class="btn btn-link">Log out</button>
-                    </form>
-                </AuthorizeView>
-            }
-            <a href="https://github.com/dilandau2001/Dilan.ServiceDiscovery" target="_blank">About</a>
-        </div>
-
-        <article class="content px-4">
-            @Body
-        </article>
+    <main class="content">
+        @Body
     </main>
 </div>
