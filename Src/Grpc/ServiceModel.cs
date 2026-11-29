@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Google.Protobuf.Collections;
 
 namespace Dilan.GrpcServiceDiscovery.Grpc
@@ -9,17 +10,64 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
     /// </summary>
     public class ServiceModel
     {
+        /// <summary>
+        /// Backing field of Id.
+        /// </summary>
         private string _id;
+
+        /// <summary>
+        /// Backing field of ServiceName.
+        /// </summary>
         private string _serviceName;
+
+        /// <summary>
+        /// Backing field of Port.
+        /// </summary>
         private int _port;
+
+        /// <summary>
+        /// Backing field of Address.
+        /// </summary>
         private string _address;
+
+        /// <summary>
+        /// Backing field of HealthState.
+        /// </summary>
         private EnumServiceHealth _state;
+
+        /// <summary>
+        /// Backing field of StartTime.
+        /// </summary>
         private DateTimeOffset _startTime;
+
+        /// <summary>
+        /// Backing field of LastRefreshTime.
+        /// </summary>
         private DateTimeOffset _lastTime;
+
+        /// <summary>
+        /// Backing field of TimeoutTime.
+        /// </summary>
         private DateTimeOffset _timeOutTime;
+
+        /// <summary>
+        /// Backing field of Metadata. Replaced, never modified in place.
+        /// </summary>
         private Dictionary<string, string> _metadata;
+
+        /// <summary>
+        /// Backing field of Enabled.
+        /// </summary>
         private bool _enabled = true;
+
+        /// <summary>
+        /// Backing field of Scope.
+        /// </summary>
         private string _scope;
+
+        /// <summary>
+        /// Backing field of Principal.
+        /// </summary>
         private bool _principal;
 
         /// <summary>
@@ -156,7 +204,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <param name="originalValue"></param>
         private void UpdateDirty<T>(T newValue, ref T originalValue)
         {
-            if (newValue.Equals(originalValue))
+            if (EqualityComparer<T>.Default.Equals(newValue, originalValue))
                 return;
 
             originalValue = newValue;
@@ -171,37 +219,16 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <param name="metadata"></param>
         public void UpdateMetadata(MapField<string, string> metadata)
         {
-            if (_metadata == null)
-                _metadata = new Dictionary<string, string>();
+            var changed = _metadata == null ||
+                          _metadata.Count != metadata.Count ||
+                          metadata.Any(n => !_metadata.TryGetValue(n.Key, out var value) || value != n.Value);
 
-            var setDirty = false;
+            if (!changed)
+                return;
 
-            // if current metadata has different members of new metadata then we can flag dirty
-            foreach (var keyValuePair in _metadata)
-            {
-                if (!metadata.ContainsKey(keyValuePair.Key))
-                {
-                    setDirty = true;
-                    break;
-                }
-            }
-
-            // new values
-            foreach (var keyValuePair in metadata)
-            {
-                var found = _metadata.TryGetValue(keyValuePair.Key, out var existingValue);
-
-                if (found && (existingValue == keyValuePair.Value))
-                    continue;
-
-                _metadata[keyValuePair.Key] = keyValuePair.Value;
-                setDirty = true;
-            }
-
-            if (setDirty)
-            {
-                Dirty = true;
-            }
+            // A new dictionary instead of modifying the current one: other threads may be reading it.
+            _metadata = metadata.ToDictionary(n => n.Key, n => n.Value);
+            Dirty = true;
         }
 
         /// <summary>
@@ -210,16 +237,22 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns></returns>
         public ServiceDto ToServiceDto()
         {
-            return new ServiceDto
+            var dto = new ServiceDto
             {
-                ServiceHost = _address,
-                ServiceName = _serviceName,
+                ServiceHost = _address ?? string.Empty,
+                ServiceName = _serviceName ?? string.Empty,
                 ServicePort = _port,
                 HealthState = _state,
-                Scope = _scope,
-                Principal = _principal,
-                Metadata = { _metadata }
+                Scope = _scope ?? string.Empty,
+                Principal = _principal
             };
+
+            if (_metadata != null)
+            {
+                dto.Metadata.Add(_metadata);
+            }
+
+            return dto;
         }
 
         #region Overrides of Object

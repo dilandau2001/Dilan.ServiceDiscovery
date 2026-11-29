@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 
 namespace Dilan.GrpcServiceDiscovery.Grpc
@@ -35,17 +36,86 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns></returns>
         public IDisposable Push(string state)
         {
-            Scopes.Enqueue(state);
-            return this;
+            lock (Scopes)
+            {
+                Scopes.Enqueue(state);
+            }
+
+            return new Scope(this, state);
         }
 
         /// <summary>
-        /// Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.
+        /// Open scopes from the outermost to the innermost, safe to enumerate while others change them.
+        /// </summary>
+        internal string[] Snapshot()
+        {
+            lock (Scopes)
+            {
+                return Scopes.ToArray();
+            }
+        }
+
+        /// <summary>
+        /// Closes the innermost scope.
         /// </summary>
         public void Dispose()
         {
-            if (Scopes.Any())
-                Scopes.Dequeue();
+            lock (Scopes)
+            {
+                if (Scopes.Any())
+                    RemoveAt(Scopes.Count - 1);
+            }
+        }
+
+        /// <summary>
+        /// Closes the most recent scope with this text. Asynchronous calls can close scopes out of order.
+        /// </summary>
+        private void Remove(string state)
+        {
+            lock (Scopes)
+            {
+                var index = Scopes.ToList().LastIndexOf(state);
+
+                if (index >= 0)
+                    RemoveAt(index);
+            }
+        }
+
+        /// <summary>
+        /// A queue only removes its first item: rotate it, keeping the order of the rest.
+        /// </summary>
+        private void RemoveAt(int index)
+        {
+            var count = Scopes.Count;
+
+            for (var i = 0; i < count; i++)
+            {
+                var item = Scopes.Dequeue();
+
+                if (i != index)
+                    Scopes.Enqueue(item);
+            }
+        }
+
+        /// <summary>
+        /// Handle of one open scope.
+        /// </summary>
+        private sealed class Scope : IDisposable
+        {
+            private ScopeProvider _owner;
+            private readonly string _state;
+
+            public Scope(ScopeProvider owner, string state)
+            {
+                _owner = owner;
+                _state = state;
+            }
+
+            public void Dispose()
+            {
+                // Disposing twice must not close another scope.
+                Interlocked.Exchange(ref _owner, null)?.Remove(_state);
+            }
         }
     }
 
@@ -83,7 +153,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <typeparam name="TState"></typeparam>
         /// <param name="state"></param>
         /// <returns></returns>
-        public IDisposable BeginScope<TState>(TState state) => _scopeProvider.Push(state.ToString());
+        public IDisposable BeginScope<TState>(TState state)
+        {
+            Console.WriteLine("Begin " + state);
+            return _scopeProvider.Push(state.ToString());
+        }
 
         /// <summary>
         /// Prints message to the console.
@@ -97,7 +171,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 .Append("] ");
 
             // Append scopes
-            foreach (var scope in _scopeProvider.Scopes)
+            foreach (var scope in _scopeProvider.Snapshot())
             {
                 sb.Append(" => ");
                 sb.Append(scope);
@@ -120,6 +194,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
         }
 
+        /// <summary>
+        /// Short tag printed for each log level.
+        /// </summary>
         private static string GetLogLevelString(LogLevel logLevel)
         {
             switch (logLevel)

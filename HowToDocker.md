@@ -1,0 +1,225 @@
+# How to run the discovery server in Docker (step by step)
+
+This guide assumes you have never done it before. The commands are for **Windows PowerShell**.
+
+## Words you will see
+
+| Word | Meaning |
+|---|---|
+| **Image** | A packaged copy of the server, ready to run. Like an installer that is already installed. |
+| **Container** | A running copy of an image. You can start, stop and delete it. |
+| **Volume** | A folder managed by Docker that survives when the container is deleted. Here it keeps your settings. |
+| **Docker Compose** | Reads `docker-compose.yml` and does all the work with one command. |
+| **Registry** | A website that stores images (for example Docker Hub). You only need it to run the image on another machine. |
+
+Building an image stores it **directly** in your Docker Desktop. There is no upload step.
+
+## What you need
+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), **open and running**.
+- This repository on your computer.
+- The [.NET 10 SDK](https://dotnet.microsoft.com/download), only for the test client of step 6.
+
+Open PowerShell **in the root folder of the repository** (the one with `docker-compose.yml`). Run every command from there.
+
+Ports **5294**, **5295** and **6000** must be free: close the server if you are running it outside Docker.
+
+## Step 1. Create the certificate (only once)
+
+The server uses a certificate to encrypt the communication. If you already have
+`Src\BlazorServer\dilan.serviceDiscovery.pfx` and you know its password, **skip this step**: running it again replaces the file.
+
+```powershell
+.\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString) -Trust
+```
+
+- Type a password and press Enter. Use letters and numbers, and remember it.
+- Windows asks if you want to trust the certificate. Say **Yes**.
+- If other computers will connect, add their way of reaching this one with `-ExtraDnsNames` or `-ExtraIpAddresses`.
+
+## Step 2. Tell Docker the password (only once)
+
+Create a file called `.env` next to `docker-compose.yml`:
+
+```powershell
+notepad .env
+```
+
+Write this line, with your password, and save:
+
+```
+CERT_PASSWORD=yourpassword
+```
+
+Never commit `.env` or the `.pfx` file to git. Both are already ignored.
+
+## Step 3. Build and start
+
+```powershell
+docker compose up --build -d
+```
+
+This single command builds the image, creates the container and starts it. `-d` leaves it running in the background.
+The first time takes a few minutes.
+
+## Step 4. Check that it is alive
+
+```powershell
+docker compose ps
+```
+
+The status must say `Up`.
+
+```powershell
+docker compose logs
+```
+
+You should see that it is listening on ports 5294, 5295 and 6000, without errors.
+
+- The warning `No XML encryptor configured` is normal here.
+- Find the line `... use the code XXXXXXXXXXXX` and keep the code for step 7.
+
+In Docker Desktop you will now see the image under **Images**, the container under **Containers** and the data under **Volumes**.
+
+## Step 5. Open the web
+
+Go to <https://localhost:5295>. (<http://localhost:5294> takes you there too.)
+
+## Step 6. Register a test client
+
+Open **another** PowerShell window in the repository folder:
+
+```powershell
+dotnet run --project Test/Samples/SampleClient1 -- --name Demo --callback-port 5000
+```
+
+1. It must say `Connected: the service is registered.`
+2. Press `1` and Enter: it finds `Demo`.
+3. `Demo` appears in the web.
+4. Press Enter to close the client. After a few seconds the web shows it as offline.
+
+## Step 7. Change settings from the web
+
+1. Go to <https://localhost:5295/settings>.
+2. It asks for a code, because for Docker your PC is "another machine". Use the code from the logs.
+   A new code is written every time the server starts: always use the last one.
+3. Change what you need and save.
+
+Your settings are kept in a volume, so they survive when the container is recreated.
+
+To require an api key to the clients, generate it in this page and start the test client with `--api-key <key>`.
+
+## Everyday commands
+
+| I want to... | Command |
+|---|---|
+| Stop the server (keep settings) | `docker compose down` |
+| Start it again | `docker compose up -d` |
+| Apply changes in the code, `docker-compose.yml` or the certificate | `docker compose up --build -d` |
+| See the logs live (Ctrl+C to leave) | `docker compose logs -f` |
+| **Delete the saved settings** and stop | `docker compose down -v` |
+
+You can also start and stop the container with the buttons of Docker Desktop.
+If you do not stop it, it starts again by itself when Docker Desktop starts.
+
+**Do not press "Run" on the image** in Docker Desktop: that new container has no certificate nor password.
+Always create the container with `docker compose`.
+
+## Optional security in `.env`
+
+```
+API_KEY=a-long-secret-for-clients
+WEB_USER=admin
+WEB_PASSWORD=another-secret
+```
+
+Run `docker compose up -d` again to apply them. Values set here cannot be changed from the Settings page.
+
+## Why does auto discovery not work in Docker?
+
+The container is not in your local network, it lives in a **virtual network of Docker**:
+
+```
+Your network ---- Your PC ---- Docker Linux VM ---- Docker network ---- container
+                                                                        (announces here)
+```
+
+- The server announces itself with **multicast**, and those messages do not leave the Docker network.
+- Publishing ports only forwards connections that **come in**. The announcement goes **out**, to nobody in particular.
+- The announced address would be an internal one that your network cannot reach.
+
+So `docker-compose.yml` disables it. What you can do:
+
+- **Recommended:** tell each client where the server is (`DiscoveryServerHost`, or `--host` in the test client).
+  Use a name or IP included in the certificate, and the client machine must trust the certificate.
+- **Docker on native Linux:** `network_mode: host` or a `macvlan`/`ipvlan` network should allow multicast (not tested with this project).
+  In Docker Desktop, host networking is not enough.
+- If you need auto discovery on Windows, run the server outside Docker.
+
+## Something fails
+
+| What you see | What to do |
+|---|---|
+| `failed to connect to the docker API` | Docker Desktop is not running. Open it and wait until it is ready. |
+| `Set CERT_PASSWORD in a .env file` | Step 2 is missing, or you are in the wrong folder. |
+| `port is already allocated` | Something else uses 5294, 5295 or 6000. Close it. |
+| The container restarts again and again | Look at `docker compose logs`. Usually a wrong password or a missing `.pfx`. |
+| The browser or the client rejects the certificate | Create it with `-Trust`, and connect with a name included in it. |
+| `running scripts is disabled on this system` | Run `Set-ExecutionPolicy -Scope Process RemoteSigned` and try again. |
+| `MSB3021 ... being used by another process` | A previous test client is still open. Close it. |
+
+## Advanced: doing it by hand, without Compose
+
+You do not need this. It shows what Compose does for you. Stop Compose first (`docker compose down`) to free the ports.
+
+Build the image:
+
+```powershell
+docker build -t dilansd .
+```
+
+Create and start the container (replace `YOUR_PASSWORD`):
+
+```powershell
+docker run -d --name dilansd `
+  -p 5294:5294 -p 5295:5295 -p 6000:6000 `
+  -e ServiceConfigurationOptions__UseCertificateFile=true `
+  -e ServiceConfigurationOptions__CertificateFilePath=/certs/server.pfx `
+  -e ServiceConfigurationOptions__UseCertificateFilePassword="YOUR_PASSWORD" `
+  -e ServiceConfigurationOptions__EnableAutoDiscover=false `
+  -v "${PWD}\Src\BlazorServer\dilan.serviceDiscovery.pfx:/certs/server.pfx:ro" `
+  -v websettings:/app/web-settings `
+  -v dataprotection:/home/app/.aspnet/DataProtection-Keys `
+  dilansd
+```
+
+See the logs, and delete the container:
+
+```powershell
+docker logs dilansd
+```
+
+```powershell
+docker rm -f dilansd
+```
+
+## Advanced: upload the image to Docker Hub
+
+Only needed to run it on another machine. Replace `YOUR_USER`:
+
+```powershell
+docker login
+```
+
+```powershell
+docker tag dilansd YOUR_USER/dilansd:1.0
+```
+
+```powershell
+docker push YOUR_USER/dilansd:1.0
+```
+
+(With an image built by Compose, use the name shown by `docker images` instead of `dilansd`.)
+
+Uploading publishes the image, and the repository may be public: check it first.
+The certificate and `.env` are not inside the image, whoever runs it must provide their own.

@@ -11,7 +11,14 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
     /// </summary>
     public sealed class ServerManagerLogic : IServerManagerLogic
     {
+        /// <summary>
+        /// Server configuration.
+        /// </summary>
         private readonly ServiceConfigurationOptions _options;
+
+        /// <summary>
+        /// Periodically marks as offline the services that stopped registering.
+        /// </summary>
         private readonly Timer _tempo;
 
         /// <summary>
@@ -27,7 +34,15 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, ServiceModel>> _cachedValid =
             new ConcurrentDictionary<string, ConcurrentDictionary<string, ServiceModel>>();
 
+        /// <summary>
+        /// Avoids evaluating time outs after dispose.
+        /// </summary>
         private bool _disposed;
+
+        /// <summary>
+        /// Registrations arrive on gRPC threads while the timer evaluates time outs.
+        /// </summary>
+        private readonly object _sync = new object();
 
         /// <summary>
         /// Initializes a new instance of the ServerManagerLogic class.
@@ -63,19 +78,24 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 return null;
             }
 
-            var id = GiveId(dto);
-            ServiceDictionary.TryGetValue(id, out var model);
+            ServiceModel model;
 
-            if (model != null)
-            {   
-                AddOrUpdateContinueExists(dto, model);
-            }
-            else
-            {   
-                model = AddOrUpdateContinueDoesNotExists(dto, id);
+            lock (_sync)
+            {
+                var id = GiveId(dto);
+
+                if (ServiceDictionary.TryGetValue(id, out model))
+                {
+                    AddOrUpdateContinueExists(dto, model);
+                }
+                else
+                {
+                    model = AddOrUpdateContinueDoesNotExists(dto, id);
+                }
+
+                EvaluatePrincipal(model, true);
             }
 
-            EvaluatePrincipal(model, true);
             ContinueUpdate();
             return model;
         }
@@ -88,7 +108,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns></returns>
         public List<ServiceModel> FindService(string serviceName, string scope = "")
         {
-            var serviceNameToLower = serviceName.ToLower();
+            var serviceNameToLower = (serviceName ?? string.Empty).ToLower();
 
             _cachedValid.TryGetValue(serviceNameToLower, out ConcurrentDictionary<string, ServiceModel> initial);
 
@@ -108,18 +128,18 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         public void ForceRefresh()
         {
-            foreach (ServiceModel item in ServiceDictionary.Values)
+            lock (_sync)
             {
-                EvaluatePrincipal(item, false);
-
-                if (item.HealthState == EnumServiceHealth.Offline)
+                foreach (ServiceModel item in ServiceDictionary.Values)
                 {
-                    continue;
-                }
+                    if (item.HealthState != EnumServiceHealth.Offline && item.TimeoutTime < DateTimeOffset.Now)
+                    {
+                        item.HealthState = EnumServiceHealth.Offline;
+                    }
 
-                if (item.TimeoutTime < DateTimeOffset.Now)
-                {
-                    item.HealthState = EnumServiceHealth.Offline;
+                    // Evaluated after the time out: an offline service releases the principal token
+                    // at once, so it is safe to remove it from the list.
+                    EvaluatePrincipal(item, false);
                 }
             }
 
@@ -134,6 +154,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             _disposed = true;
             _tempo.Stop();
             _tempo.Elapsed -= TempoOnElapsed;
+            _tempo.Dispose();
         }
 
         #endregion
@@ -159,20 +180,22 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         private void ContinueUpdate()
         {
-            // Is anything dirty
-            var dirty = ServiceDictionary.Values.Where(n => n.Dirty).ToList();
+            List<ServiceModel> dirty;
 
-            // If no changes
-            if (!dirty.Any())
-                return;
-            
-            // Raise
-            ServiceModelListChanged?.Invoke(this, EventArgs.Empty);
-
-            // Reset dirty property
-            foreach (var serviceModel in dirty)
+            lock (_sync)
             {
-                serviceModel.Dirty = false;
+                dirty = ServiceDictionary.Values.Where(n => n.Dirty).ToList();
+
+                foreach (var serviceModel in dirty)
+                {
+                    serviceModel.Dirty = false;
+                }
+            }
+
+            // Raised outside the lock so handlers cannot deadlock the registrations.
+            if (dirty.Any())
+            {
+                ServiceModelListChanged?.Invoke(this, EventArgs.Empty);
             }
         }
 
@@ -224,13 +247,10 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         private void TempoOnElapsed(object sender, ElapsedEventArgs e)
         {
-            _tempo.Stop();
-            ForceRefresh();
+            if (_disposed)
+                return;
 
-            if (!_disposed)
-            {
-                _tempo.Start();
-            }
+            ForceRefresh();
         }
 
         /// <summary>
@@ -261,7 +281,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 _tokenPassingDictionary.TryAdd(groupName, model.Id);
             }
 
-            string serviceName = model.ServiceName.ToLower();
+            string serviceName = (model.ServiceName ?? string.Empty).ToLower();
             if (!_cachedValid.ContainsKey(serviceName))
             {
                 _cachedValid.TryAdd(serviceName, new ConcurrentDictionary<string, ServiceModel>());

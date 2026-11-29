@@ -21,7 +21,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -58,7 +58,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -108,7 +108,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -142,7 +142,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -222,7 +222,7 @@
                 };
 
                 bool fired = false;
-                sut.ServiceModelListChanged += (sender, args) => fired = true;
+                sut.ServiceModelListChanged += (_, _) => fired = true;
 
                 // Act
                 sut.AddOrUpdate(dto1);
@@ -242,7 +242,8 @@
                 fired = false;
 
                 // Act
-                SpinWait.SpinUntil(() => fired, TimeSpan.FromSeconds(2));
+                // The time out is seen by the second check, about 2 s after the start: leave a margin.
+                SpinWait.SpinUntil(() => fired, TimeSpan.FromSeconds(5));
                 var item1 = sut.ServiceDictionary.FirstOrDefault().Value;
 
                 // Assert

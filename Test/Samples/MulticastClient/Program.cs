@@ -17,12 +17,12 @@ var i = Console.ReadLine();
 if (i == "1")
 {
     var tempo = new System.Timers.Timer(1000);
-    tempo.Elapsed += (sender, eventArgs) => client.Send($" ip:{miip}, port:{port}", multicastGroup, port);
+    tempo.Elapsed += (_, _) => client.Send($" ip:{miip}, port:{port}", multicastGroup, port);
     tempo.Start();
 }
 else
 {
-    client.DataReceived += (sender, data) => Console.WriteLine($"{DateTime.Now} - Received: {data.Message} from {data.Source}");
+    client.DataReceived += (_, data) => Console.WriteLine($"{DateTime.Now} - Received: {data.Message} from {data.Source}");
     client.StartService(port, multicastGroup);
 }
 

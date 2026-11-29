@@ -15,7 +15,7 @@ as it matched mine.
 - This library does not make use of Core Web app libraries to accompish its purpose. Most of discovery services out there are based on Web apps, which in the C# core world it means to have a strong dependency on Core Web app libraries and their dependency hell. You won't be able to have Full framework services and use Web Apps with updated libraries.
 - This library is coded having dependency injection in mind. Most behaviours can be configured and changed by modifying registered items in whatever injection framework you decide to use.
 - This library comes with an auto-discover logic that reduces the number of parameters to be configured.
-- This library supports SSL security.
+- This library supports SSL security and an optional api key.
 - Prepared for Dockerization
 
 
@@ -198,7 +198,7 @@ Server options are:
         /// <value>
         /// The use certificate file password.
         /// </value>
-        public string UseCertificateFilePassword { get; set; } = "dilandau2001";
+        public string UseCertificateFilePassword { get; set; } = string.Empty;
 
 ```
 
@@ -223,8 +223,8 @@ Current settings look like this:
 {
   "Logging": {
     "LogLevel": {
-      "Default": "Trace",
-      "Microsoft.AspNetCore": "Trace"
+      "Default": "Information",
+      "Microsoft.AspNetCore": "Warning"
     }
   },
   "AllowedHosts": "*",
@@ -247,6 +247,84 @@ Current settings look like this:
 }
 
 ```
+
+### Certificates (secure connection)
+
+The gRPC server and the Blazor web use the same certificate, configured in `ServiceConfigurationOptions`:
+
+| Option | Meaning |
+|---|---|
+| `UseSecureConnection` | gRPC over TLS. If the certificate cannot be loaded the server fails to start. |
+| `UseCertificateFile` | `true`: load a pfx file. `false`: search the Personal store (CurrentUser and LocalMachine). |
+| `CertificateFilePath` | Path of the pfx. If empty, `CertificateIssuerName` + `.pfx`. |
+| `UseCertificateFilePassword` | Password of the pfx. |
+| `CertificateIssuerName` | Subject name, thumbprint or issuer name used to search the store. |
+
+Only RSA certificates are supported, and the gRPC server needs the private key to be exportable.
+The web always uses https unless `HttpsPort` is `0`.
+
+Create a self-signed certificate (no administrator needed):
+
+```powershell
+.\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString) -Trust
+```
+
+Clients must connect using a name or ip included in the certificate (add others with `-ExtraDnsNames` / `-ExtraIpAddresses`).
+Clients validate the certificate by default. `AllowInvalidCertificates = true` accepts any certificate (testing only).
+
+Never commit the password. In development use user secrets, elsewhere an environment variable:
+
+```powershell
+dotnet user-secrets --project Src/BlazorServer set "ServiceConfigurationOptions:UseCertificateFilePassword" "yourpassword"
+```
+
+### Hosting
+
+There are two ways of hosting the server:
+
+- `ServiceDiscoveryServer.Start()`: self hosted with `Grpc.Core`. It works on .NET Framework, but `Grpc.Core` is deprecated.
+- ASP.NET Core with `Grpc.AspNetCore` (what the Blazor app does): register `ServiceDiscoveryServer` as a singleton,
+  `app.MapGrpcService<ServiceDiscoveryServer>()` on an HTTP/2 endpoint and call `StartAutoDiscovery()` instead of `Start()`.
+
+Clients are the same in both cases.
+
+### .NET Framework
+
+The library is netstandard 2.0. On .NET Framework the client uses the native Grpc.Core channel, and a server using TLS needs a certificate created with the `Microsoft Enhanced RSA and AES Cryptographic Provider` (the script does so).
+
+### Authentication (optional)
+
+- **gRPC**: set `ServiceConfigurationOptions:ApiKey` in the server and `ApiKey` in `ClientConfigurationOptions`. Use it with `UseSecureConnection`.
+- **Web**: set `WebAuthentication:UserName` and `WebAuthentication:Password` to require a login.
+
+Both are disabled while empty.
+
+### Settings page
+
+The web has a **Settings** page for the api key, the web login, registration times, auto discovery, ports, TLS and
+certificate. They are saved in `web-settings/` next to the application (secrets encrypted, the password hashed), which
+must be kept between deployments.
+
+- Priority: environment variables and command line, then the Settings page, then the configuration files.
+- Ports, TLS and certificate apply after a restart. If the server cannot start with them, they are ignored.
+- Without a web login, settings can only be changed from the server machine, or with the code written in the log.
+- Behind a reverse proxy on the same machine every request looks local: enable the web login.
+- To start over, delete `web-settings/web-settings.json`.
+
+### Docker
+
+New to Docker? Follow the step by step guide in [HowToDocker.md](HowToDocker.md).
+
+Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` file next to `docker-compose.yml` and run:
+
+```powershell
+docker compose up --build
+```
+
+Optionally add `API_KEY`, `WEB_USER` and `WEB_PASSWORD` to the `.env` file.
+
+Web: https://localhost:5295, gRPC: port 6000. Auto discovery (multicast) is disabled in Docker, so clients must set `DiscoveryServerHost`.
+Any option can be overridden with environment variables such as `ServiceConfigurationOptions__Port`.
 
 ### Client side
 
@@ -360,7 +438,7 @@ Client options are the following:
         /// As a rule of thumb the issuer name usually matches the machine name, or dns of the server machine, where the server is running,
         /// and the client should reach it using this dns and not the ip. Also the certification provider authority should be trusted by the client.
         /// For Self-signed certificates you could achieve this trust by adding server certificate to the Trusted authorities in the client side.</remarks>
-        public bool AllowInvalidCertificates { get; set; } = true;
+        public bool AllowInvalidCertificates { get; set; } = false;
 ```
 
 ## API
@@ -390,8 +468,6 @@ PRs accepted and I will be really greatfull for them.
 There are several things I haven't addressed yet.
 - Create a DNS resolver logic. Current implemtentation allows you to ask discovery server for the list of services that matches your request. The idea of this feature
 would be to make the server give you the "best" one, where the best should follow a configured logic. In other words, the server would potentially become a load balancer.
-- The Blazor server app is using default Visual studio styling and it would be nice to make it "different".
-- The blazor server app has a initial page that is empty. I am still thinking what to put there.
 
 
 ## License

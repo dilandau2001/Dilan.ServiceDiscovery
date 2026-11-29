@@ -1,0 +1,132 @@
+﻿@page "/services"
+@using Dilan.GrpcServiceDiscovery.Grpc
+@inherits LiveServicesComponent
+
+<PageTitle>Services - Service Discovery</PageTitle>
+
+@{
+    var all = Services.ToList();
+    var shown = all.Where(Matches).ToList();
+    var offline = all.Count(n => n.HealthState == EnumServiceHealth.Offline);
+}
+
+<div class="page-header">
+    <div>
+        <h1>Services</h1>
+        <p>Real time status of the registered instances.</p>
+    </div>
+    <button class="button" @onclick="Service.Clear" disabled="@(offline == 0)">
+        Clear offline (@offline)
+    </button>
+</div>
+
+<section class="card">
+    <div class="card-header">
+        <input class="input search" type="search" aria-label="Search services"
+               placeholder="Search name, address, port, scope or metadata"
+               @bind="_search" @bind:event="oninput" />
+
+        <div class="segments" role="group" aria-label="Filter by health">
+            <button type="button" class="segment" aria-pressed="@Pressed(null)" @onclick="() => _health = null">All</button>
+            @foreach (var health in Enum.GetValues<EnumServiceHealth>())
+            {
+                <button type="button" class="segment" aria-pressed="@Pressed(health)" @onclick="() => _health = health">@health</button>
+            }
+        </div>
+    </div>
+
+    @if (shown.Count == 0)
+    {
+        <div class="empty">@(all.Count == 0 ? "No service has registered yet." : "No service matches the filters.")</div>
+    }
+    else
+    {
+        <div class="table-scroll">
+            <table class="table">
+                <thead>
+                <tr>
+                    <th>Service</th>
+                    <th>Endpoint</th>
+                    <th>Scope</th>
+                    <th>Health</th>
+                    <th>Last seen</th>
+                    <th>Metadata</th>
+                    <th>Enabled</th>
+                </tr>
+                </thead>
+                <tbody>
+                @foreach (var item in shown)
+                {
+                    <tr @key="item.Id" class="@(item.Enabled ? null : "disabled-row")">
+                        <td class="name">
+                            @item.ServiceName
+                            @if (item.Principal)
+                            {
+                                <span class="tag" title="This instance holds the principal token of its service and scope">Principal</span>
+                            }
+                        </td>
+                        <td><code>@item.Address:@item.Port</code></td>
+                        <td>@item.Scope</td>
+                        <td><span class="@BadgeClass(item.HealthState)">@item.HealthState</span></td>
+                        <td class="nowrap" title="@item.LastRefreshTime.LocalDateTime">@Ago(item.LastRefreshTime)</td>
+                        <td>
+                            @if (item.Metadata is { Count: > 0 })
+                            {
+                                <details>
+                                    <summary>@item.Metadata.Count values</summary>
+                                    <dl>
+                                        @foreach (var pair in item.Metadata.OrderBy(n => n.Key))
+                                        {
+                                            <dt>@pair.Key</dt>
+                                            <dd>@pair.Value</dd>
+                                        }
+                                    </dl>
+                                </details>
+                            }
+                        </td>
+                        <td>
+                            <label class="switch">
+                                <input type="checkbox" role="switch" aria-label="Enable @item.ServiceName at @item.Address:@item.Port" @bind="item.Enabled" />
+                            </label>
+                        </td>
+                    </tr>
+                }
+                </tbody>
+            </table>
+        </div>
+    }
+</section>
+
+@code {
+    /// <summary>
+    /// Text typed in the search box.
+    /// </summary>
+    private string _search = string.Empty;
+
+    /// <summary>
+    /// Selected health filter, null shows every state.
+    /// </summary>
+    private EnumServiceHealth? _health;
+
+    /// <summary>
+    /// Value of the aria-pressed attribute of a filter button.
+    /// </summary>
+    private string Pressed(EnumServiceHealth? health) => _health == health ? "true" : "false";
+
+    /// <summary>
+    /// True when a service passes the health filter and contains the searched text.
+    /// </summary>
+    private bool Matches(ServiceModel item)
+    {
+        if (_health is not null && item.HealthState != _health)
+            return false;
+
+        if (string.IsNullOrWhiteSpace(_search))
+            return true;
+
+        var values = new[] { item.ServiceName, $"{item.Address}:{item.Port}", item.Scope }
+            .Concat(item.Metadata?.Select(n => $"{n.Key}={n.Value}") ?? Enumerable.Empty<string>());
+
+        return values.Any(n => n?.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase) == true);
+    }
+}

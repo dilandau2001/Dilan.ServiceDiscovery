@@ -2,7 +2,7 @@
 
 $certFilePath = "C:\certs"
 $certStoreLocation = "Cert:\LocalMachine\My"
-$pwd = "dilandau2001"
+$pwd = Read-Host "Pfx password"   # never commit passwords. See scripts/New-ServiceDiscoveryCertificate.ps1
 
 $cert = New-SelfSignedCertificate `
     -KeyFriendlyName "dilan.ServiceDiscovery" `
@@ -17,7 +17,8 @@ $cert = New-SelfSignedCertificate `
     -CertStoreLocation $certStoreLocation `
     -KeyExportPolicy Exportable `
     -KeyProtection None `
-    -Type Custom
+    -Type Custom `
+    -Provider "Microsoft Enhanced RSA and AES Cryptographic Provider"
 
 $certThumb = $cert.Thumbprint
 $certPath = "$certStoreLocation\$certThumb"

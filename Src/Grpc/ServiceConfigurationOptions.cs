@@ -73,6 +73,12 @@
         public string CertificateIssuerName { get; set; } = "dilan.ServiceDiscovery";
 
         /// <summary>
+        /// Path of the pfx file used when UseCertificateFile is true. Relative paths are searched in the
+        /// application folder. If empty, CertificateIssuerName + ".pfx" is used.
+        /// </summary>
+        public string CertificateFilePath { get; set; } = string.Empty;
+
+        /// <summary>
         /// Gets or sets a value indicating whether [use certificate file].
         /// If this setting is set to true and UseSecureConnection is true then the Certificate file
         /// is searched inside the application folder.
@@ -92,7 +98,13 @@
         /// <value>
         /// The use certificate file password.
         /// </value>
-        public string UseCertificateFilePassword { get; set; } = "dilandau2001";
+        public string UseCertificateFilePassword { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Shared key that clients must send in order to use the server. If empty no key is required.
+        /// <remarks>Use it together with UseSecureConnection, otherwise it travels in clear text.</remarks>
+        /// </summary>
+        public string ApiKey { get; set; } = string.Empty;
 
     }
 }

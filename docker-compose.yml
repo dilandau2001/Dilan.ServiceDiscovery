@@ -1,0 +1,36 @@
+# Usage, from this folder:
+#   1. Create the certificate: .\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString)
+#   2. Put its password in a .env file next to this one:  CERT_PASSWORD=yourpassword
+#      Optional: API_KEY=...  WEB_USER=...  WEB_PASSWORD=...
+#   3. docker compose up --build
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "5294:5294"   # web http (redirects to https)
+      - "5295:5295"   # web https
+      - "6000:6000"   # gRPC discovery service
+    environment:
+      ServiceConfigurationOptions__UseSecureConnection: "true"
+      ServiceConfigurationOptions__UseCertificateFile: "true"
+      ServiceConfigurationOptions__CertificateFilePath: /certs/server.pfx
+      ServiceConfigurationOptions__UseCertificateFilePassword: ${CERT_PASSWORD:?Set CERT_PASSWORD in a .env file}
+      # Multicast does not cross the Docker network: clients must set DiscoveryServerHost.
+      ServiceConfigurationOptions__EnableAutoDiscover: "false"
+      # Optional security, set them in the .env file.
+      ServiceConfigurationOptions__ApiKey: ${API_KEY:-}
+      WebAuthentication__UserName: ${WEB_USER:-}
+      WebAuthentication__Password: ${WEB_PASSWORD:-}
+      Logging__LogLevel__Default: Information
+      Logging__LogLevel__Microsoft.AspNetCore: Warning
+    volumes:
+      - ${CERT_FILE:-./Src/BlazorServer/dilan.serviceDiscovery.pfx}:/certs/server.pfx:ro
+      - dataprotection:/home/app/.aspnet/DataProtection-Keys
+      - websettings:/app/web-settings
+    restart: unless-stopped
+
+volumes:
+  dataprotection:
+  websettings:

@@ -2,29 +2,45 @@
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Concurrent;
-using System.Security.Cryptography.X509Certificates;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Timers;
 
 namespace Dilan.GrpcServiceDiscovery.Grpc
 {
     /// <summary>
-    /// 
+    /// Discovery server: keeps the list of registered services and answers the gRPC calls.
+    /// It can host itself with Start(), or be hosted by another gRPC server such as ASP.NET Core.
     /// </summary>
     public sealed class ServiceDiscoveryServer : DiscoveryService.DiscoveryServiceBase, IDisposable
     {
+        /// <summary>
+        /// Registry of services.
+        /// </summary>
         private readonly IServerManagerLogic _logic;
+
+        /// <summary>
+        /// Self hosted Grpc.Core server, null when not started.
+        /// </summary>
         private Server _server;
+
+        /// <summary>
+        /// Announces the server for auto discovery.
+        /// </summary>
         private readonly IMulticastClient _client;
+
+        /// <summary>
+        /// Schedules the auto discovery announcements.
+        /// </summary>
         private readonly Timer _tempo;
 
         /// <summary>
         /// Initialize a new instance of the ServiceDiscoveryServer class.
         /// </summary>
-        /// <param name="logger"></param>
-        /// <param name="logic"></param>
-        /// <param name="options"></param>
-        /// <param name="client"></param>
+        /// <param name="logger">Logger.</param>
+        /// <param name="logic">Registry of services.</param>
+        /// <param name="options">Server configuration.</param>
+        /// <param name="client">Multicast client used to announce the server.</param>
         public ServiceDiscoveryServer(
             ILogger<ServiceDiscoveryServer> logger,
             IServerManagerLogic logic,
@@ -58,12 +74,13 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         public ILogger<ServiceDiscoveryServer> Logger { get; set; }
 
         /// <summary>
-        /// 
+        /// Server configuration.
         /// </summary>
         public ServiceConfigurationOptions Options { get; set; }
 
         /// <summary>
-        /// 
+        /// Hosts the gRPC service on Options.Port and starts auto discovery if enabled.
+        /// Throws if a secure connection is configured and the certificate cannot be used.
         /// </summary>
         public void Start()
         {
@@ -76,58 +93,67 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 }
 
                 var port = Options.Port;
-                _server = new Server();
-                _server.Services.Add(DiscoveryService.BindService(this));
+                ServerCredentials credentials = ServerCredentials.Insecure;
 
-                X509Certificate2 cert = null;
-
+                // A missing or unusable certificate throws: we never fall back to an insecure port.
                 if (Options.UseSecureConnection)
                 {
                     Logger.LogTrace("Search for certificate");
-                    cert = Options.UseCertificateFile ?
-                        new X509Certificate2(Options.CertificateIssuerName + ".pfx", Options.UseCertificateFilePassword, X509KeyStorageFlags.Exportable | X509KeyStorageFlags.PersistKeySet) :
-                        CertificateExporter.FindCertificate(Options.CertificateIssuerName);
-                }
-                
-                if (cert != null)
-                {
-                    Logger.LogTrace("Using secure credentials");
-                    var sslCredentials = CertificateExporter.CreateSslServerCredentials(cert);
-                    _server.Ports.Add(new ServerPort("0.0.0.0", port, sslCredentials));   
+                    var cert = CertificateExporter.LoadServerCertificate(Options);
+                    Logger.LogInformation($"Using certificate {cert.Subject} ({cert.Thumbprint})");
+                    credentials = CertificateExporter.CreateSslServerCredentials(cert);
                 }
                 else
                 {
                     Logger.LogTrace("Using insecure");
-                    _server.Ports.Add(new ServerPort("0.0.0.0", port, ServerCredentials.Insecure));     
                 }
-                
-                
+
+                if (!string.IsNullOrEmpty(Options.ApiKey) && !Options.UseSecureConnection)
+                {
+                    Logger.LogWarning("ApiKey is configured without UseSecureConnection: the key travels in clear text.");
+                }
+
+                _server = new Server();
+                _server.Services.Add(DiscoveryService.BindService(this));
+                _server.Ports.Add(new ServerPort("0.0.0.0", port, credentials));
+
                 Logger.LogTrace("Starting service in port " + port);
                 _server.Start();
 
-                if (Options.EnableAutoDiscover)
-                {
-                    Logger.LogTrace("Auto discover is enabled");
-                    _client.JoinMulticastGroup(Options.AutoDiscoverMulticastGroup, Options.AutoDiscoverPort);
-                    _tempo.Interval = TimeSpan.FromSeconds(Options.AutoDiscoverFreq).TotalMilliseconds;
-                    _tempo.Start();
-                }
+                StartAutoDiscovery();
             }
         }
 
         /// <summary>
-        /// 
+        /// Starts announcing the server on the network, if EnableAutoDiscover is set. Start() already does it:
+        /// call it only when the gRPC service is hosted by something else, such as ASP.NET Core.
+        /// The announced port is Options.Port.
+        /// </summary>
+        public void StartAutoDiscovery()
+        {
+            if (!Options.EnableAutoDiscover)
+                return;
+
+            Logger.LogTrace("Auto discover is enabled");
+            _client.JoinMulticastGroup(Options.AutoDiscoverMulticastGroup, Options.AutoDiscoverPort);
+            _tempo.Interval = TimeSpan.FromSeconds(Options.AutoDiscoverFreq).TotalMilliseconds;
+            _tempo.Start();
+        }
+
+        /// <summary>
+        /// Shuts down the announcements and the self hosted server, if any.
         /// </summary>
         public async Task Stop()
         {
-            using (Logger.BeginScope(nameof(Start)))
+            using (Logger.BeginScope(nameof(Stop)))
             {
+                _tempo.Stop();
+
                 if (_server == null)
                     return;
 
                 await _server.ShutdownAsync();
                 _server = null;
-                _tempo.Stop();
             }
         }
 
@@ -142,6 +168,8 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns>The response to send back to the client (wrapped by a task).</returns>
         public override Task<RegisterServiceResponse> RegisterService(ServiceDto request, ServerCallContext context)
         {
+            CheckApiKey(context);
+
             using (Logger.BeginScope(nameof(RegisterService) + $"({request})"))
             {
                 var response = new RegisterServiceResponse
@@ -175,6 +203,8 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns>The response to send back to the client (wrapped by a task).</returns>
         public override Task<FindServiceResponse> FindService(FindServiceRequest request, ServerCallContext context)
         {
+            CheckApiKey(context);
+
             using (Logger.BeginScope(nameof(FindService) + $"({request})"))
             {
                 var response = new FindServiceResponse
@@ -203,7 +233,42 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         #region Private
 
         /// <summary>
-        /// 
+        /// Rejects the call when an ApiKey is configured and the client does not send it.
+        /// </summary>
+        private void CheckApiKey(ServerCallContext context)
+        {
+            if (string.IsNullOrEmpty(Options.ApiKey))
+                return;
+
+            var received = context?.RequestHeaders
+                .FirstOrDefault(n => n.Key == StaticHelpers.ApiKeyHeader)?.Value;
+
+            if (!FixedTimeEquals(received, Options.ApiKey))
+            {
+                throw new RpcException(new Status(StatusCode.Unauthenticated, "Invalid or missing api key."));
+            }
+        }
+
+        /// <summary>
+        /// Compares the keys without revealing through timing how much of them matches.
+        /// </summary>
+        private static bool FixedTimeEquals(string received, string expected)
+        {
+            if (received == null)
+                return false;
+
+            var difference = received.Length ^ expected.Length;
+
+            for (var i = 0; i < received.Length; i++)
+            {
+                difference |= received[i] ^ expected[i % expected.Length];
+            }
+
+            return difference == 0;
+        }
+
+        /// <summary>
+        /// Sends one auto discovery announcement.
         /// </summary>
         private void TempoOnElapsed(object sender, ElapsedEventArgs e)
         {
@@ -215,7 +280,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         /// <summary>
-        /// 
+        /// Forwards the registry changes.
         /// </summary>
         private void LogicOnServiceModelListChanged(object sender, EventArgs e)
         {
@@ -229,11 +294,10 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <summary>Performs application-defined tasks associated with freeing, releasing, or resetting unmanaged resources.</summary>
         public void Dispose()
         {
+            Stop().Wait();
             _tempo.Elapsed -= TempoOnElapsed;
-            _tempo.Stop();
             _tempo.Dispose();
             _logic?.Dispose();
-            Stop().Wait();
         }
 
         #endregion
