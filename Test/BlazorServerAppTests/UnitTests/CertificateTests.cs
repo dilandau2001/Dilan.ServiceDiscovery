@@ -138,6 +138,17 @@ namespace BlazorServerAppTests.UnitTests
             }
 
             [Fact]
+            public void WhenStoreHasNoMatchThenTheObsoleteCredentialsMethodThrows()
+            {
+#pragma warning disable CS0618 // Kept for compatibility, still has to behave as before.
+                var error = Assert.Throws<ArgumentException>(
+                    () => CertificateExporter.CreateSslServerCredentials(_name));
+#pragma warning restore CS0618
+
+                Assert.Contains(_name, error.Message);
+            }
+
+            [Fact]
             public void WhenStoreHasNoMatchThenTheServerCertificateIsNotLoaded()
             {
                 var options = new ServiceConfigurationOptions { CertificateIssuerName = _name };

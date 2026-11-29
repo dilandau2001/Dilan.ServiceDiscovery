@@ -2,7 +2,16 @@
 
   <PropertyGroup>
     <TargetFramework>netstandard2.0</TargetFramework>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
+    <Title>Dilandau Service Discovery Grpc based</Title>
+    <Authors>Guillermo Alías Delgado</Authors>
+    <Description>Easy to use Service discovery pattern provider based on Grpc and side car client.</Description>
+    <Copyright>MIT</Copyright>
+    <PackageTags>Service discovery;multiplatform;C#;.NET;Core</PackageTags>
+    <PackageProjectUrl>https://github.com/dilandau2001/Dilan.ServiceDiscovery</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/dilandau2001/Dilan.ServiceDiscovery</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReleaseNotes>https://github.com/dilandau2001/Dilan.ServiceDiscovery/releases/tag/1.0.3</PackageReleaseNotes>
     <GenerateDocumentationFile>True</GenerateDocumentationFile>
     <SignAssembly>False</SignAssembly>
     <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>

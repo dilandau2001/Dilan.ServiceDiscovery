@@ -149,6 +149,22 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         /// <summary>
+        /// Creates the SSL server credentials from a certificate of the Personal stores.
+        /// Kept for compatibility with 1.0.2.
+        /// </summary>
+        /// <param name="subject">Thumbprint, subject name or issuer name, as in <see cref="FindCertificate"/>.</param>
+        /// <returns></returns>
+        /// <exception cref="ArgumentException">When no certificate matches the name.</exception>
+        [Obsolete("Use FindCertificate or LoadServerCertificate and pass the certificate to CreateSslServerCredentials.")]
+        public static SslServerCredentials CreateSslServerCredentials(string subject)
+        {
+            var certificate = FindCertificate(subject) ??
+                              throw new ArgumentException($"No certificate matching the subject name {subject} could be found");
+
+            return CreateSslServerCredentials(certificate);
+        }
+
+        /// <summary>
         /// Creates the SSL server credentials.
         /// </summary>
         /// <param name="certificate">The certificate.</param>
