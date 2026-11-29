@@ -145,7 +145,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         public async Task Stop()
         {
-            using (Logger.BeginScope(nameof(Start)))
+            using (Logger.BeginScope(nameof(Stop)))
             {
                 _tempo.Stop();
 

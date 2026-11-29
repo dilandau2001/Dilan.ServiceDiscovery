@@ -315,7 +315,8 @@
 
     protected override void OnInitialized()
     {
-        _message = Done switch
+        // Forms post to the same address, so only the page reached by the redirection shows it.
+        _message = !HttpMethods.IsGet(Http.Request.Method) ? null : Done switch
         {
             "login" => "Login saved. The web now asks for it.",
             "login-removed" => "The web no longer asks for a login.",
