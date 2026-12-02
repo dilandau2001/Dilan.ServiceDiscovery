@@ -508,6 +508,9 @@ PRs accepted and I will be really greatfull for them.
 
 There are several things I haven't addressed yet.
 - Reachability: check that an instance can really be reached from the caller before handing it out.
+- Evaluate update of Grpc.Core.
+- Evaluate options to support high availability.
+- Evaluate Metrics, Dashboard, History.
 
 
 ## License
