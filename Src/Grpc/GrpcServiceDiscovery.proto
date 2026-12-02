@@ -11,6 +11,9 @@ service DiscoveryService
 
     // Call service to retrieve all services with service name.
     rpc FindService(FindServiceRequest) returns (FindServiceResponse);
+
+    // Call service to retrieve one instance, chosen by the load balancing strategy of the server.
+    rpc GetService(GetServiceRequest) returns (GetServiceResponse);
 }
 
 // Service Health Enumeration.
@@ -107,4 +110,34 @@ message FindServiceResponse
 
     // List of services that respond to the service name requested.
     repeated ServiceDto Services = 3;
+}
+
+// Service to choose an instance of.
+message GetServiceRequest
+{
+    // Name of the service.
+    string Name = 1;
+
+    // Scope of the service. If empty the parameter is not used for filtering.
+    string Scope = 2;
+
+    // Affinity key for the consistent hash strategy, such as a user or session id.
+    // If empty the address of the caller is used.
+    string Key = 3;
+}
+
+// Chosen instance.
+message GetServiceResponse
+{
+    // True when an instance was chosen.
+    bool Ok = 1;
+
+    // Why there is no instance, when Ok is false.
+    string Error = 2;
+
+    // The chosen instance.
+    ServiceDto Service = 3;
+
+    // Strategy the server used.
+    string Strategy = 4;
 }

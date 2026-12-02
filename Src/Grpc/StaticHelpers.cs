@@ -18,6 +18,37 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         public const string ApiKeyHeader = "x-api-key";
 
         /// <summary>
+        /// Host of a gRPC peer such as "ipv4:10.0.0.5:51234" or "ipv6:[::1]:51234", without the port.
+        /// </summary>
+        /// <param name="peer">The value of ServerCallContext.Peer.</param>
+        /// <returns>The address, or an empty string when it cannot be read.</returns>
+        public static string GetPeerHost(string peer)
+        {
+            if (string.IsNullOrEmpty(peer))
+                return string.Empty;
+
+            // Some versions escape the brackets of IPv6 addresses.
+            var address = peer.IndexOf('%') >= 0 ? Uri.UnescapeDataString(peer) : peer;
+            var colon = address.IndexOf(':');
+
+            if (address.StartsWith("ipv4:", StringComparison.OrdinalIgnoreCase) ||
+                address.StartsWith("ipv6:", StringComparison.OrdinalIgnoreCase))
+            {
+                address = address.Substring(colon + 1);
+            }
+
+            if (address.StartsWith("["))
+            {
+                var end = address.IndexOf(']');
+                return end > 0 ? address.Substring(1, end - 1) : string.Empty;
+            }
+
+            // An IPv6 address without brackets has several colons and no port.
+            var last = address.LastIndexOf(':');
+            return last > 0 && address.IndexOf(':') == last ? address.Substring(0, last) : address;
+        }
+
+        /// <summary>
         /// Returns all IPv4 ip addresses of on line network interfaces.
         /// </summary>
         /// <param name="networkType">Network interface type. By default Ethernet.</param>

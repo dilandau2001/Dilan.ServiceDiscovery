@@ -553,6 +553,39 @@ details dd {
 }
 
 /* ---------- settings ---------- */
+.strategies {
+    margin: 4px 0 14px;
+}
+
+.strategies summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.strategies dl {
+    margin: 8px 0 0;
+}
+
+.strategies dt {
+    margin-top: 8px;
+    font-weight: 600;
+}
+
+.strategies dd {
+    margin: 2px 0 0;
+    color: var(--muted);
+}
+
+.form-card h3 {
+    margin: 16px 0 2px;
+    font-size: 15px;
+}
+
+.table td.number {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .settings-page {
     display: flex;
     flex-direction: column;

@@ -35,6 +35,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private readonly Timer _tempo;
 
         /// <summary>
+        /// Chooses the instance returned by GetService.
+        /// </summary>
+        private readonly ILoadBalancer _balancer;
+
+        /// <summary>
         /// Initialize a new instance of the ServiceDiscoveryServer class.
         /// </summary>
         /// <param name="logger">Logger.</param>
@@ -46,8 +51,27 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             IServerManagerLogic logic,
             ServiceConfigurationOptions options,
             IMulticastClient client)
+            : this(logger, logic, options, client, new LoadBalancer())
+        {
+        }
+
+        /// <summary>
+        /// Initialize a new instance of the ServiceDiscoveryServer class with a custom load balancer.
+        /// </summary>
+        /// <param name="logger">Logger.</param>
+        /// <param name="logic">Registry of services.</param>
+        /// <param name="options">Server configuration.</param>
+        /// <param name="client">Multicast client used to announce the server.</param>
+        /// <param name="balancer">Chooses the instance returned by GetService.</param>
+        public ServiceDiscoveryServer(
+            ILogger<ServiceDiscoveryServer> logger,
+            IServerManagerLogic logic,
+            ServiceConfigurationOptions options,
+            IMulticastClient client,
+            ILoadBalancer balancer)
         {
             Logger = logger;
+            _balancer = balancer ?? new LoadBalancer();
             Logger.BeginScope(nameof(ServiceDiscoveryServer));
             Options = options;
             _logic = logic;
@@ -226,6 +250,59 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 Logger.LogDebug("Result is " + response);
                 return Task.FromResult(response); 
             }
+        }
+
+        /// <summary>
+        /// Call service to retrieve one instance, chosen by the configured load balancing strategy.
+        /// It runs on every request of the callers, so it avoids scopes and log formatting.
+        /// </summary>
+        /// <param name="request">The request received from the client.</param>
+        /// <param name="context">The context of the server-side call handler being invoked.</param>
+        /// <returns>The response to send back to the client (wrapped by a task).</returns>
+        public override Task<GetServiceResponse> GetService(GetServiceRequest request, ServerCallContext context)
+        {
+            CheckApiKey(context);
+
+            var name = request.Name ?? string.Empty;
+            var scope = request.Scope ?? string.Empty;
+            var strategy = Options.GetLoadBalancingStrategy(name);
+            var response = new GetServiceResponse { Strategy = strategy.ToString() };
+
+            try
+            {
+                var key = request.Key;
+
+                if (string.IsNullOrEmpty(key) && strategy == LoadBalancingStrategy.ConsistentHash)
+                {
+                    key = StaticHelpers.GetPeerHost(context?.Peer);
+                }
+
+                var candidates = _logic.FindService(name, scope);
+                var chosen = _balancer.Select(candidates, strategy, name.ToLowerInvariant() + "|" + scope.ToLowerInvariant(), key);
+
+                if (chosen == null)
+                {
+                    response.Error = $"There is no enabled and healthy instance of '{name}'" +
+                                     (scope.Length > 0 ? $" in scope '{scope}'." : ".");
+                }
+                else
+                {
+                    response.Ok = true;
+                    response.Service = chosen.ToServiceDto();
+                }
+            }
+            catch (Exception e)
+            {
+                response.Ok = false;
+                response.Error = e.Message;
+            }
+
+            if (Logger.IsEnabled(LogLevel.Debug))
+            {
+                Logger.LogDebug("GetService result is " + response);
+            }
+
+            return Task.FromResult(response);
         }
 
         #endregion

@@ -54,6 +54,7 @@ builder.Services.AddGrpc();
 builder.Services.AddSingleton<ServiceDiscoveryServer>();
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IServerManagerLogic, ServerManagerLogic>();
+builder.Services.AddSingleton<ILoadBalancer, LoadBalancer>();
 builder.Services.AddSingleton<ServiceDiscoveryService>();
 builder.Services.AddSingleton<IMulticastClient, MulticastClient>();
 builder.Services.AddSingleton(store);

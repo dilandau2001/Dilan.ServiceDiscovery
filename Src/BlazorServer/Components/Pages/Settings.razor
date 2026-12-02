@@ -13,6 +13,7 @@
 @inject ServiceConfigurationOptions Options
 @inject WebAuthenticationOptions Authentication
 @inject NavigationManager Navigation
+@inject ServiceDiscoveryService Registry
 
 <PageTitle>Settings - Service Discovery</PageTitle>
 
@@ -215,6 +216,65 @@
         </section>
 
         <section class="card form-card">
+            <h2>Load balancing</h2>
+            <p class="help">
+                How the server chooses one instance when a client calls <code>GetService</code>. Only enabled and healthy
+                instances take part. Applies immediately.
+            </p>
+            <EditForm Model="Balancing" FormName="balancing" OnValidSubmit="SaveBalancing">
+                <div class="field">
+                    <label for="strategy">Default strategy</label>
+                    <InputSelect id="strategy" class="input" @bind-Value="Balancing!.Strategy" disabled="@Locked(SettingsKeys.LoadBalancing)">
+                        @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+                        {
+                            <option value="@strategy">@StrategyTitle(strategy)</option>
+                        }
+                    </InputSelect>
+                    <span class="help">@StrategyHelp(Balancing.Strategy)</span>
+                </div>
+
+                <details class="strategies">
+                    <summary>What each strategy does</summary>
+                    <dl>
+                        @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+                        {
+                            <dt>@StrategyTitle(strategy)</dt>
+                            <dd>@StrategyHelp(strategy)</dd>
+                        }
+                    </dl>
+                </details>
+
+                @if (Balancing.Rows.Count > 0)
+                {
+                    <h3>Per service</h3>
+                    <p class="help">Services that need a different strategy. The list shows the registered services.</p>
+                    <div class="fields">
+                        @for (var i = 0; i < Balancing.Rows.Count; i++)
+                        {
+                            var row = Balancing.Rows[i];
+                            var key = SettingsKeys.LoadBalancingOverride + row.Name;
+                            <div class="field">
+                                <label for="@($"override{i}")">@row.Name</label>
+                                <input type="hidden" name="Balancing.Rows[@i].Name" value="@row.Name" />
+                                <select id="@($"override{i}")" class="input" name="Balancing.Rows[@i].Strategy" disabled="@Locked(key)">
+                                    <option value="" selected="@string.IsNullOrEmpty(row.Strategy)">Default (@StrategyTitle(Balancing.Strategy))</option>
+                                    @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+                                    {
+                                        <option value="@strategy" selected="@(row.Strategy == strategy.ToString())">@StrategyTitle(strategy)</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                    </div>
+                }
+                @LockedNote(new[] { SettingsKeys.LoadBalancing }.Concat(Balancing.Rows.Select(n => SettingsKeys.LoadBalancingOverride + n.Name)).ToArray())
+                <div class="buttons">
+                    <button type="submit" class="button">Save load balancing</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="card form-card">
             <h2>Ports, TLS and certificate</h2>
             <p class="help">
                 These are read when the server starts: <strong>restart it after saving</strong>. They are checked before
@@ -302,6 +362,7 @@
     [SupplyParameterFromForm(FormName = "times")] private TimesModel? Times { get; set; }
     [SupplyParameterFromForm(FormName = "discovery")] private DiscoveryModel? Discovery { get; set; }
     [SupplyParameterFromForm(FormName = "network")] private NetworkModel? Network { get; set; }
+    [SupplyParameterFromForm(FormName = "balancing")] private BalancingModel? Balancing { get; set; }
 
     private bool _canEdit;
     private string? _message;
@@ -335,8 +396,92 @@
             Frequency = Options.AutoDiscoverFreq
         };
         Network ??= CurrentNetwork();
+        Balancing ??= CurrentBalancing();
         _certificates = StoreCertificateNames();
     }
+
+    private async Task SaveBalancing()
+    {
+        if (!_canEdit)
+            return;
+
+        var posted = Balancing!;
+        var changes = new Dictionary<string, string> { [SettingsKeys.LoadBalancing] = posted.Strategy.ToString() };
+        var reset = new List<string>();
+
+        foreach (var row in posted.Rows)
+        {
+            // The name becomes part of a configuration key, where ':' separates sections.
+            if (string.IsNullOrWhiteSpace(row.Name) || row.Name.Contains(':') || row.Name.Length > 200)
+                continue;
+
+            var key = SettingsKeys.LoadBalancingOverride + row.Name;
+
+            if (Locked(key))
+                continue;
+
+            if (Enum.TryParse<LoadBalancingStrategy>(row.Strategy, out var strategy) && Enum.IsDefined(strategy))
+                changes[key] = strategy.ToString();
+            else
+                reset.Add(key);
+        }
+
+        Server.Store.Reset(reset.ToArray());
+        await Save(changes);
+        Balancing = CurrentBalancing();
+        _message = "Load balancing saved.";
+    }
+
+    private BalancingModel CurrentBalancing()
+    {
+        // Registered services and services that already have a strategy, even if they are not running now.
+        var names = Registry.ServiceDictionary.Values
+            .Select(n => n.ServiceName)
+            .Concat(Options.LoadBalancingOverrides.Keys)
+            .Where(n => !string.IsNullOrWhiteSpace(n) && !n.Contains(':'))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase);
+
+        return new BalancingModel
+        {
+            Strategy = Options.LoadBalancingStrategy,
+            Rows = names
+                .Select(n => new OverrideRow
+                {
+                    Name = n,
+                    Strategy = Options.LoadBalancingOverrides.TryGetValue(n, out var strategy) ? strategy.ToString() : null
+                })
+                .ToList()
+        };
+    }
+
+    private static string StrategyTitle(LoadBalancingStrategy strategy) => strategy switch
+    {
+        LoadBalancingStrategy.RoundRobin => "Round robin",
+        LoadBalancingStrategy.WeightedRoundRobin => "Weighted round robin",
+        LoadBalancingStrategy.Random => "Random",
+        LoadBalancingStrategy.LeastConnections => "Least connections",
+        LoadBalancingStrategy.PowerOfTwoChoices => "Power of two choices",
+        LoadBalancingStrategy.LeastResponseTime => "Least response time",
+        LoadBalancingStrategy.ResourceBased => "Resource based (CPU)",
+        LoadBalancingStrategy.ConsistentHash => "Consistent hash (sticky)",
+        LoadBalancingStrategy.Principal => "Principal (active - passive)",
+        _ => strategy.ToString()
+    };
+
+    private static string StrategyHelp(LoadBalancingStrategy strategy) => strategy switch
+    {
+        LoadBalancingStrategy.RoundRobin => "Each instance in turn. Simple and predictable, good when the instances are alike.",
+        LoadBalancingStrategy.WeightedRoundRobin => "In turn, giving each instance a share proportional to its Weight (client option). For machines of different power.",
+        LoadBalancingStrategy.Random => "A random instance, more likely the higher its Weight.",
+        LoadBalancingStrategy.LeastConnections => "The instance with the fewest requests in progress for its Weight. Services report them with TrackRequest; without it, the fewest handed out since the last report.",
+        LoadBalancingStrategy.PowerOfTwoChoices => "Two random instances, keeping the one with fewer requests in progress. Avoids every caller rushing to the same instance with data a few seconds old.",
+        LoadBalancingStrategy.LeastResponseTime => "The fastest instance, taking into account its requests in progress. Services report it with TrackRequest.",
+        LoadBalancingStrategy.ResourceBased => "Random, more likely the more free CPU an instance has. Uses the Cpu of SystemInfoMetadataProvider.",
+        LoadBalancingStrategy.ConsistentHash => "The same key always gets the same instance (sessions, caches). The key is sent by the caller, or its IP address.",
+        LoadBalancingStrategy.Principal => "Always the principal instance, the others only when there is no principal.",
+        _ => string.Empty
+    };
 
     private void UnlockSettings()
     {
@@ -595,6 +740,20 @@
         }
 
         return names.ToList();
+    }
+
+    private sealed class BalancingModel
+    {
+        public LoadBalancingStrategy Strategy { get; set; }
+
+        public List<OverrideRow> Rows { get; set; } = new();
+    }
+
+    private sealed class OverrideRow
+    {
+        public string? Name { get; set; }
+
+        public string? Strategy { get; set; }
     }
 
     private sealed class UnlockModel

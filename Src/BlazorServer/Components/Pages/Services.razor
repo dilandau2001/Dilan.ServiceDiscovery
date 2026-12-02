@@ -50,6 +50,7 @@
                     <th>Scope</th>
                     <th>Health</th>
                     <th>Last seen</th>
+                    <th title="Times GetService chose this instance">Picked</th>
                     <th>Metadata</th>
                     <th>Enabled</th>
                 </tr>
@@ -69,6 +70,7 @@
                         <td>@item.Scope</td>
                         <td><span class="@BadgeClass(item.HealthState)">@item.HealthState</span></td>
                         <td class="nowrap" title="@item.LastRefreshTime.LocalDateTime">@Ago(item.LastRefreshTime)</td>
+                        <td class="number">@item.Assignments</td>
                         <td>
                             @if (item.Metadata is { Count: > 0 })
                             {

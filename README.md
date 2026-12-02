@@ -311,6 +311,47 @@ must be kept between deployments.
 - Behind a reverse proxy on the same machine every request looks local: enable the web login.
 - To start over, delete `web-settings/web-settings.json`.
 
+### Load balancing
+
+Besides the list of instances (`FindService`), a client can ask the server to choose one (`GetService`):
+
+```csharp
+var response = await client.GetService("Orders");
+
+if (response.Ok)
+{
+    // call response.Service.ServiceHost : response.Service.ServicePort
+}
+```
+
+The calls go directly from the caller to the chosen instance: the server only chooses, in a few microseconds,
+among the enabled and healthy instances. The strategy is configured in the server
+(`ServiceConfigurationOptions.LoadBalancingStrategy`, per service in `LoadBalancingOverrides`, or from the Settings page):
+
+| Strategy | Chooses | Needs |
+|---|---|---|
+| `RoundRobin` (default) | Each instance in turn | Nothing |
+| `WeightedRoundRobin` | In turn, proportionally to the weight, spread evenly (smooth, as NGINX) | `Weight` in the client options |
+| `Random` | At random, proportionally to the weight | Optional `Weight` |
+| `LeastConnections` | The fewest requests in progress for its weight | `TrackRequest` in the services |
+| `PowerOfTwoChoices` | The less loaded of two random instances | `TrackRequest` in the services |
+| `LeastResponseTime` | The fastest, taking into account its requests in progress | `TrackRequest` in the services |
+| `ResourceBased` | At random, more likely with more free CPU | `SystemInfoMetadataProvider` |
+| `ConsistentHash` | Always the same instance for the same key (sticky sessions, caches) | A key in `GetService`, or the caller IP is used |
+| `Principal` | The principal instance, the others only if there is none (active - passive) | Nothing |
+
+Services report their load by wrapping each request they attend:
+
+```csharp
+using (client.TrackRequest())
+{
+    // attend the request
+}
+```
+
+The load travels with each registration, so it is a few seconds old: the server also counts the instances it has
+handed out since then. Your own criterion can be plugged in with `ILoadBalancer`.
+
 ### Docker
 
 New to Docker? Follow the step by step guide in [HowToDocker.md](HowToDocker.md).
@@ -466,8 +507,7 @@ PRs accepted and I will be really greatfull for them.
 ## Pending
 
 There are several things I haven't addressed yet.
-- Create a DNS resolver logic. Current implemtentation allows you to ask discovery server for the list of services that matches your request. The idea of this feature
-would be to make the server give you the "best" one, where the best should follow a configured logic. In other words, the server would potentially become a load balancer.
+- Reachability: check that an instance can really be reached from the caller before handing it out.
 
 
 ## License

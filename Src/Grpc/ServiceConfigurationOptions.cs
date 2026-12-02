@@ -1,4 +1,7 @@
-﻿namespace Dilan.GrpcServiceDiscovery.Grpc
+﻿using System;
+using System.Collections.Generic;
+
+namespace Dilan.GrpcServiceDiscovery.Grpc
 {
     /// <summary>
     /// Service configuration parameters.
@@ -106,5 +109,41 @@
         /// </summary>
         public string ApiKey { get; set; } = string.Empty;
 
+        /// <summary>
+        /// How GetService chooses an instance when a service has no strategy of its own.
+        /// </summary>
+        public LoadBalancingStrategy LoadBalancingStrategy { get; set; } = LoadBalancingStrategy.RoundRobin;
+
+        /// <summary>
+        /// Backing field of LoadBalancingOverrides.
+        /// </summary>
+        private Dictionary<string, LoadBalancingStrategy> _loadBalancingOverrides =
+            new Dictionary<string, LoadBalancingStrategy>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
+        /// Strategy of specific services, by service name (not case sensitive).
+        /// To change it while the server runs, assign a new dictionary instead of modifying this one.
+        /// </summary>
+        public Dictionary<string, LoadBalancingStrategy> LoadBalancingOverrides
+        {
+            get => _loadBalancingOverrides;
+            set => _loadBalancingOverrides = value != null && Equals(value.Comparer, StringComparer.OrdinalIgnoreCase)
+                ? value
+                : new Dictionary<string, LoadBalancingStrategy>(
+                    value ?? new Dictionary<string, LoadBalancingStrategy>(), StringComparer.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// Strategy that applies to a service.
+        /// </summary>
+        /// <param name="serviceName">Name of the service.</param>
+        public LoadBalancingStrategy GetLoadBalancingStrategy(string serviceName)
+        {
+            var overrides = LoadBalancingOverrides;
+
+            return serviceName != null && overrides != null && overrides.TryGetValue(serviceName, out var strategy)
+                ? strategy
+                : LoadBalancingStrategy;
+        }
     }
 }

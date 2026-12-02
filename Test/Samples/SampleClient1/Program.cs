@@ -39,7 +39,8 @@ var options = new ClientConfigurationOptions
     ApiKey = settings.ApiKey,
     ServiceName = serviceName,
     CallbackPort = callbackPort,
-    Scope = settings.Scope
+    Scope = settings.Scope,
+    Weight = settings.Weight
 };
 
 using var multicast = new MulticastClient(new LevelLogger<MulticastClient>(minimumLevel));
@@ -70,7 +71,7 @@ await ShowState();
 while (true)
 {
     Console.WriteLine();
-    Console.Write($"1 = find '{serviceName}', 2 = show state, Enter = exit: ");
+    Console.Write($"1 = find '{serviceName}', 2 = show state, 3 = get one (load balanced), Enter = exit: ");
     var command = Console.ReadLine()?.Trim();
 
     if (command == "1")
@@ -80,6 +81,10 @@ while (true)
     else if (command == "2")
     {
         await ShowState();
+    }
+    else if (command == "3")
+    {
+        await GetOne();
     }
     else if (string.IsNullOrEmpty(command))
     {
@@ -135,6 +140,19 @@ async Task Find()
         Console.WriteLine($"Found = {service.ServiceName} at {service.ServiceHost}:{service.ServicePort}, scope '{service.Scope}'{principal}");
     }
 
+    Console.WriteLine($"Request took {watch.Elapsed.TotalMilliseconds:N1} ms.");
+}
+
+// Asks the server to choose one instance with its load balancing strategy.
+async Task GetOne()
+{
+    var watch = Stopwatch.StartNew();
+    var response = await client.GetService(serviceName);
+    watch.Stop();
+
+    Console.WriteLine(response.Ok
+        ? $"Chosen by {response.Strategy} = {response.Service.ServiceHost}:{response.Service.ServicePort}"
+        : $"No instance. {response.Error}");
     Console.WriteLine($"Request took {watch.Elapsed.TotalMilliseconds:N1} ms.");
 }
 

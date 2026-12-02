@@ -97,5 +97,11 @@
         /// Shared key sent to the server. Required when the server has an ApiKey configured.
         /// </summary>
         public string ApiKey { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Relative capacity of this instance for the weighted load balancing strategies, from 1 to 10000.
+        /// An instance with weight 2 receives twice the requests of one with weight 1.
+        /// </summary>
+        public int Weight { get; set; } = 1;
     }
 }

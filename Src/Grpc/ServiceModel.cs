@@ -1,6 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Threading;
 using Google.Protobuf.Collections;
 
 namespace Dilan.GrpcServiceDiscovery.Grpc
@@ -112,7 +114,78 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         public Dictionary<string, string> Metadata 
         {
             get => _metadata;
-            set => UpdateDirty(value, ref _metadata);
+            set
+            {
+                UpdateDirty(value, ref _metadata);
+                ReadLoad(value);
+            }
+        }
+
+        /// <summary>
+        /// Relative capacity reported in the metadata (<see cref="LoadMetadataKeys.Weight"/>), from 1 to 10000.
+        /// </summary>
+        public int LoadWeight { get; private set; } = 1;
+
+        /// <summary>
+        /// Requests in progress reported in the metadata (<see cref="LoadMetadataKeys.ActiveRequests"/>), 0 when unknown.
+        /// </summary>
+        public int ActiveRequests { get; private set; }
+
+        /// <summary>
+        /// Response time in milliseconds reported in the metadata (<see cref="LoadMetadataKeys.ResponseTimeMs"/>), NaN when unknown.
+        /// </summary>
+        public double ResponseTimeMs { get; private set; } = double.NaN;
+
+        /// <summary>
+        /// CPU percent reported in the metadata (<see cref="LoadMetadataKeys.Cpu"/>), NaN when unknown.
+        /// </summary>
+        public double CpuUsage { get; private set; } = double.NaN;
+
+        /// <summary>
+        /// Times the load balancer has chosen this instance.
+        /// </summary>
+        public long Assignments => Interlocked.Read(ref _assignments);
+
+        /// <summary>
+        /// Times the load balancer has chosen this instance since it registered for the last time.
+        /// The reported load does not include them yet.
+        /// </summary>
+        public int PendingAssignments => Volatile.Read(ref _pendingAssignments);
+
+        /// <summary>
+        /// Backing field of Assignments.
+        /// </summary>
+        private long _assignments;
+
+        /// <summary>
+        /// Backing field of PendingAssignments.
+        /// </summary>
+        private int _pendingAssignments;
+
+        /// <summary>
+        /// Counts one choice of the load balancer.
+        /// </summary>
+        internal void CountAssignment()
+        {
+            Interlocked.Increment(ref _assignments);
+            Interlocked.Increment(ref _pendingAssignments);
+        }
+
+        /// <summary>
+        /// Called when the instance reports its requests in progress: that report already includes the previous assignments.
+        /// </summary>
+        internal void ResetPendingAssignments()
+        {
+            Volatile.Write(ref _pendingAssignments, 0);
+        }
+
+        /// <summary>
+        /// A new instance starts with the count of the least used one of its service, so it does not receive
+        /// every request until it catches up with the instances that were already running.
+        /// </summary>
+        internal void StartPendingAssignments(int count)
+        {
+            Volatile.Write(ref _pendingAssignments, Math.Max(0, count));
         }
         
         /// <summary>
@@ -229,6 +302,35 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             // A new dictionary instead of modifying the current one: other threads may be reading it.
             _metadata = metadata.ToDictionary(n => n.Key, n => n.Value);
             Dirty = true;
+            ReadLoad(_metadata);
+        }
+
+        /// <summary>
+        /// Reads the values used by the load balancer, once per metadata change instead of on every choice.
+        /// </summary>
+        private void ReadLoad(Dictionary<string, string> metadata)
+        {
+            LoadWeight = (int)Math.Min(LoadMetadataKeys.MaxWeight, Math.Max(1, ReadNumber(metadata, LoadMetadataKeys.Weight, 1)));
+            ActiveRequests = (int)Math.Min(int.MaxValue, Math.Max(0, ReadNumber(metadata, LoadMetadataKeys.ActiveRequests, 0)));
+            ResponseTimeMs = ReadNumber(metadata, LoadMetadataKeys.ResponseTimeMs, double.NaN);
+            CpuUsage = ReadNumber(metadata, LoadMetadataKeys.Cpu, double.NaN);
+        }
+
+        /// <summary>
+        /// Number of a metadata value. Accepts a percent sign and a decimal comma, because older clients
+        /// format the Cpu with the culture of the machine.
+        /// </summary>
+        private static double ReadNumber(Dictionary<string, string> metadata, string key, double missing)
+        {
+            if (metadata == null || !metadata.TryGetValue(key, out var text) || string.IsNullOrWhiteSpace(text))
+                return missing;
+
+            text = text.Trim().TrimEnd('%').Replace(',', '.');
+
+            return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
+                   !double.IsNaN(value) && !double.IsInfinity(value)
+                ? value
+                : missing;
         }
 
         /// <summary>

@@ -6,11 +6,15 @@ using Grpc.Net.Client;
 using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Security;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Timers;
+using Timer = System.Timers.Timer;
 
 namespace Dilan.GrpcServiceDiscovery.Grpc
 {
@@ -99,6 +103,26 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// True when the last registration call was rejected because of the api key.
         /// </summary>
         private bool _rejectedByServer;
+
+        /// <summary>
+        /// Requests in progress, counted by TrackRequest.
+        /// </summary>
+        private int _activeRequests;
+
+        /// <summary>
+        /// Average response time in milliseconds, NaN until the first tracked request ends.
+        /// </summary>
+        private double _responseTimeMs = double.NaN;
+
+        /// <summary>
+        /// True once TrackRequest has been used, so the load is reported.
+        /// </summary>
+        private bool _tracking;
+
+        /// <summary>
+        /// Protects the response time average.
+        /// </summary>
+        private readonly object _loadSync = new object();
 
         /// <summary>
         /// Possible client states
@@ -208,6 +232,60 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         public Dictionary<string, string> ExtraData { get; } = new Dictionary<string, string>();
 
         /// <summary>
+        /// Requests in progress, counted by <see cref="TrackRequest"/>.
+        /// </summary>
+        public int ActiveRequests => Volatile.Read(ref _activeRequests);
+
+        /// <summary>
+        /// Recent average response time in milliseconds of the requests counted by <see cref="TrackRequest"/>,
+        /// NaN until the first one ends.
+        /// </summary>
+        public double ResponseTimeMs
+        {
+            get
+            {
+                lock (_loadSync)
+                {
+                    return _responseTimeMs;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Counts a request this service is attending, until the returned object is disposed.
+        /// The requests in progress and the response time are sent on each registration, so the
+        /// least connections and least response time strategies can use them.
+        /// </summary>
+        /// <example>
+        /// using (client.TrackRequest())
+        /// {
+        ///     // attend the request
+        /// }
+        /// </example>
+        /// <returns>Disposing it ends the request. It can be disposed more than once.</returns>
+        public IDisposable TrackRequest()
+        {
+            _tracking = true;
+            Interlocked.Increment(ref _activeRequests);
+            return new RequestTracker(this);
+        }
+
+        /// <summary>
+        /// Ends a tracked request and adds its duration to the average.
+        /// </summary>
+        private void EndRequest(long startTimestamp)
+        {
+            Interlocked.Decrement(ref _activeRequests);
+            var milliseconds = (Stopwatch.GetTimestamp() - startTimestamp) * 1000.0 / Stopwatch.Frequency;
+
+            lock (_loadSync)
+            {
+                // Exponential moving average: recent requests weigh more and one slow request does not dominate.
+                _responseTimeMs = double.IsNaN(_responseTimeMs) ? milliseconds : _responseTimeMs * 0.8 + milliseconds * 0.2;
+            }
+        }
+
+        /// <summary>
         /// Starts the client.
         /// </summary>
         public async Task Start()
@@ -306,6 +384,43 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         /// <summary>
+        /// Asks the server for one instance of a service, chosen by its load balancing strategy.
+        /// Call it before each request, or keep the instance for a short time.
+        /// </summary>
+        /// <param name="serviceName">Service name.</param>
+        /// <param name="scope">If set, only instances of this scope.</param>
+        /// <param name="key">Affinity key for the consistent hash strategy, such as a user or session id.
+        /// If empty the server uses the address of this caller.</param>
+        /// <returns>Ok and the instance, or the error. Servers older than 1.1 answer with an error.</returns>
+        public async Task<GetServiceResponse> GetService(string serviceName, string scope = "", string key = "")
+        {
+            GetServiceResponse result;
+
+            try
+            {
+                result = await _client.GetServiceAsync(
+                    new GetServiceRequest { Name = serviceName ?? string.Empty, Scope = scope ?? string.Empty, Key = key ?? string.Empty },
+                    CreateHeaders());
+            }
+            catch (Exception e)
+            {
+                result = new GetServiceResponse
+                {
+                    Error = e is RpcException rpc && rpc.StatusCode == StatusCode.Unimplemented
+                        ? "The discovery server does not support GetService, update it."
+                        : e.Message
+                };
+            }
+
+            if (Logger.IsEnabled(LogLevel.Debug))
+            {
+                Logger.LogDebug("GetService result is " + result);
+            }
+
+            return result;
+        }
+
+        /// <summary>
         /// Timer elapsed
         /// </summary>
         private void TempoOnElapsed(object sender, ElapsedEventArgs e)
@@ -340,6 +455,20 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 {
                     var data = metadataProvider.GetMetadata();
                     dto.Metadata.Add(data);
+                }
+            }
+
+            dto.Metadata[LoadMetadataKeys.Weight] =
+                Math.Min(LoadMetadataKeys.MaxWeight, Math.Max(1, Options.Weight)).ToString(CultureInfo.InvariantCulture);
+
+            if (_tracking)
+            {
+                dto.Metadata[LoadMetadataKeys.ActiveRequests] = ActiveRequests.ToString(CultureInfo.InvariantCulture);
+                var responseTime = ResponseTimeMs;
+
+                if (!double.IsNaN(responseTime))
+                {
+                    dto.Metadata[LoadMetadataKeys.ResponseTimeMs] = responseTime.ToString("0.###", CultureInfo.InvariantCulture);
                 }
             }
             
@@ -646,6 +775,25 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
 
         #region IDisposable
+
+        /// <summary>
+        /// Ends a tracked request once.
+        /// </summary>
+        private sealed class RequestTracker : IDisposable
+        {
+            private readonly long _start = Stopwatch.GetTimestamp();
+            private ServiceDiscoveryClient _owner;
+
+            public RequestTracker(ServiceDiscoveryClient owner)
+            {
+                _owner = owner;
+            }
+
+            public void Dispose()
+            {
+                Interlocked.Exchange(ref _owner, null)?.EndRequest(_start);
+            }
+        }
 
         /// <summary>
         /// Dispose.

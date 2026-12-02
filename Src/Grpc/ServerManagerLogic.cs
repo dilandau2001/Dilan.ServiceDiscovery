@@ -35,6 +35,13 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             new ConcurrentDictionary<string, ConcurrentDictionary<string, ServiceModel>>();
 
         /// <summary>
+        /// Copy of each cached list as an array sorted by id, replaced when the list changes.
+        /// Searches read it without locks and the load balancer gets the instances always in the same order.
+        /// </summary>
+        private readonly ConcurrentDictionary<string, ServiceModel[]> _snapshots =
+            new ConcurrentDictionary<string, ServiceModel[]>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>
         /// Avoids evaluating time outs after dispose.
         /// </summary>
         private bool _disposed;
@@ -91,6 +98,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 else
                 {
                     model = AddOrUpdateContinueDoesNotExists(dto, id);
+
+                    if (_snapshots.TryGetValue(dto.ServiceName ?? string.Empty, out var others) && others.Length > 0)
+                        model.StartPendingAssignments(others.Min(n => n.PendingAssignments));
                 }
 
                 EvaluatePrincipal(model, true);
@@ -108,18 +118,16 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns></returns>
         public List<ServiceModel> FindService(string serviceName, string scope = "")
         {
-            var serviceNameToLower = (serviceName ?? string.Empty).ToLower();
-
-            _cachedValid.TryGetValue(serviceNameToLower, out ConcurrentDictionary<string, ServiceModel> initial);
-
-            if (initial == null)
+            if (!_snapshots.TryGetValue(serviceName ?? string.Empty, out var initial))
                 return new List<ServiceModel>();
             
             if (string.IsNullOrEmpty(scope))
-                return initial.Values.ToList();
+                return new List<ServiceModel>(initial);
 
-            return initial.Values
-                .Where(n=> n.Scope!= null && n.Scope.ToLower().Contains(scope.ToLower()))
+            var lowerScope = scope.ToLower();
+
+            return initial
+                .Where(n=> n.Scope!= null && n.Scope.ToLower().Contains(lowerScope))
                 .ToList();
         }
 
@@ -214,6 +222,11 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             model.TimeoutTime = DateTimeOffset.Now + TimeSpan.FromSeconds(_options.TimeOutInSeconds);
             model.Scope = comingDto.Scope;
             model.UpdateMetadata(comingDto.Metadata);
+
+            // Only a report of the requests in progress includes what was handed out before. Without it the count
+            // keeps growing, so the balancers that use it still compare the instances fairly.
+            if (comingDto.Metadata.ContainsKey(LoadMetadataKeys.ActiveRequests))
+                model.ResetPendingAssignments();
         }
 
         /// <summary>
@@ -295,11 +308,23 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 !contains)
             {
                 _cachedValid[serviceName].TryAdd(model.Id, model);
+                UpdateSnapshot(serviceName);
             }
             else if (contains && (!model.Enabled || model.HealthState != EnumServiceHealth.Healthy))
             {
                 _cachedValid[serviceName].TryRemove(model.Id, out _);
+                UpdateSnapshot(serviceName);
             }
+        }
+
+        /// <summary>
+        /// Replaces the array of valid services of a service name. Called inside the lock.
+        /// </summary>
+        private void UpdateSnapshot(string serviceName)
+        {
+            _snapshots[serviceName] = _cachedValid[serviceName].Values
+                .OrderBy(n => n.Id, StringComparer.Ordinal)
+                .ToArray();
         }
 
         #endregion

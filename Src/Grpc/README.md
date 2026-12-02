@@ -6,6 +6,7 @@ netstandard 2.0 library, so it works with both .NET Framework and modern .NET, w
 - Registration, health tracking and lookup of services.
 - Auto discovery of the server by multicast.
 - Principal instance (token passing) between services with the same name and scope.
+- Load balancing: the server chooses one instance with round robin, weighted, least connections, least response time, CPU based, consistent hash and more.
 - TLS and an optional api key.
 
 ## Quick start
@@ -40,8 +41,9 @@ var client = new ServiceDiscoveryClient(
     new List<IMetadataProvider> { new SystemInfoMetadataProvider() });
 await client.Start();
 
-// Once connected
-var response = await client.FindService("MyService");
+// Once connected: all the instances, or one chosen by the server
+var all = await client.FindService("MyService");
+var one = await client.GetService("MyService");
 ```
 
 TLS is enabled by default and needs a certificate. Clients validate it.

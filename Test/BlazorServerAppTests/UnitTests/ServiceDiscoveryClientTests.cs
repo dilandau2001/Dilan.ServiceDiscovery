@@ -56,11 +56,33 @@ namespace BlazorServerAppTests.UnitTests
 
             var registration = await sut.RegisterService(new ServiceDto());
             var search = await sut.FindService(null);
+            var balanced = await sut.GetService(null!, null!, null!);
 
             Assert.False(registration.Ok);
             Assert.NotEmpty(registration.Error);
             Assert.False(search.Ok);
             Assert.NotEmpty(search.Error);
+            Assert.False(balanced.Ok);
+            Assert.NotEmpty(balanced.Error);
+        }
+
+        [Fact]
+        public void TrackedRequestsAreCountedUntilDisposed()
+        {
+            using var sut = Create();
+
+            Assert.True(double.IsNaN(sut.ResponseTimeMs));
+            var first = sut.TrackRequest();
+            var second = sut.TrackRequest();
+            Assert.Equal(2, sut.ActiveRequests);
+
+            first.Dispose();
+            first.Dispose();
+            Assert.Equal(1, sut.ActiveRequests);
+            Assert.True(sut.ResponseTimeMs >= 0);
+
+            second.Dispose();
+            Assert.Equal(0, sut.ActiveRequests);
         }
 
         [Fact]

@@ -14,6 +14,12 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         public const string MulticastGroup = Server + "AutoDiscoverMulticastGroup";
         public const string MulticastPort = Server + "AutoDiscoverPort";
         public const string MulticastFrequency = Server + "AutoDiscoverFreq";
+        public const string LoadBalancing = Server + "LoadBalancingStrategy";
+
+        /// <summary>
+        /// Followed by a service name, the strategy of that service.
+        /// </summary>
+        public const string LoadBalancingOverride = Server + "LoadBalancingOverrides:";
 
         public const string GrpcPort = Server + "Port";
         public const string UseTls = Server + "UseSecureConnection";

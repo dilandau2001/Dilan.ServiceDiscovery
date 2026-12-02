@@ -70,6 +70,11 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
                 _running.RefreshTimeInSeconds = saved.RefreshTimeInSeconds;
                 _running.TimeOutInSeconds = saved.TimeOutInSeconds;
 
+                // A new dictionary replaces the old one: GetService may be reading it right now.
+                _running.LoadBalancingStrategy = saved.LoadBalancingStrategy;
+                _running.LoadBalancingOverrides = new Dictionary<string, LoadBalancingStrategy>(
+                    saved.LoadBalancingOverrides, StringComparer.OrdinalIgnoreCase);
+
                 var discoveryChanged = _running.EnableAutoDiscover != saved.EnableAutoDiscover ||
                                        _running.AutoDiscoverMulticastGroup != saved.AutoDiscoverMulticastGroup ||
                                        _running.AutoDiscoverPort != saved.AutoDiscoverPort ||

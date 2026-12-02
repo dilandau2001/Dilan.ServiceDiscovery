@@ -11,6 +11,12 @@ namespace ValidationTests.ValidationTests
             _loggerProvider = new XUnitLoggerProvider(testOutputHelper);
         }
 
+        /// <summary>
+        /// Verifies end to end that a client can resolve another registered service through a running discovery server.
+        /// Starts a server on a free port (multicast auto discovery disabled), registers two clients
+        /// named "first" and "second", and checks that "second" finds exactly one instance of "first".
+        /// </summary>
+        /// <returns>A task that completes when the test has finished.</returns>
         [Fact]
         public async Task WhenServerIsRunningThenIAmAbleToResolveAvailableServices()
         {
