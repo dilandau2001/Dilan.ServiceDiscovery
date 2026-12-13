@@ -122,6 +122,28 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         /// <summary>
+        /// Instances this one cannot connect to: identifier and reason. Replaced, never modified in place.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> Unreachable { get; private set; } = new Dictionary<string, string>();
+
+        /// <summary>
+        /// Takes the problems of the last registration.
+        /// </summary>
+        internal void UpdateUnreachable(ICollection<UnreachableReport> reports)
+        {
+            if (reports.Count == 0 && Unreachable.Count == 0)
+                return;
+
+            var updated = new Dictionary<string, string>();
+
+            foreach (var report in reports.Take(UnreachableInstances.MaxReports))
+                updated[ServerManagerLogic.GiveId(report.ServiceName, report.ServiceHost, report.ServicePort)] = report.Reason;
+
+            Unreachable = updated;
+            Dirty = true;
+        }
+
+        /// <summary>
         /// Relative capacity reported in the metadata (<see cref="LoadMetadataKeys.Weight"/>), from 1 to 10000.
         /// </summary>
         public int LoadWeight { get; private set; } = 1;

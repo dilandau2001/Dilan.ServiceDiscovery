@@ -10,6 +10,7 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         public const string ApiKey = Server + "ApiKey";
         public const string RefreshTime = Server + "RefreshTimeInSeconds";
         public const string TimeOut = Server + "TimeOutInSeconds";
+        public const string RemoveOffline = Server + "RemoveOfflineAfterSeconds";
         public const string AutoDiscover = Server + "EnableAutoDiscover";
         public const string MulticastGroup = Server + "AutoDiscoverMulticastGroup";
         public const string MulticastPort = Server + "AutoDiscoverPort";
@@ -35,12 +36,24 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         public const string WebPasswordHash = "WebAuthentication:PasswordHash";
 
         /// <summary>
-        /// Settings that are only read when the server starts.
+        /// Port and encryption of gRPC.
         /// </summary>
-        public static readonly string[] Network =
-        {
-            GrpcPort, HttpPort, HttpsPort, UseTls, UseCertificateFile, CertificateName, CertificatePath, CertificatePassword
-        };
+        public static readonly string[] GrpcNetwork = { GrpcPort, UseTls };
+
+        /// <summary>
+        /// Ports of the web.
+        /// </summary>
+        public static readonly string[] WebNetwork = { HttpPort, HttpsPort };
+
+        /// <summary>
+        /// Certificate of both.
+        /// </summary>
+        public static readonly string[] Certificate = { UseCertificateFile, CertificateName, CertificatePath, CertificatePassword };
+
+        /// <summary>
+        /// All the settings that are only read when the server starts.
+        /// </summary>
+        public static readonly string[] Network = GrpcNetwork.Concat(WebNetwork).Concat(Certificate).ToArray();
 
         /// <summary>
         /// Values encrypted in the settings file.

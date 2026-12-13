@@ -1,4 +1,5 @@
 @page "/settings"
+@page "/settings/{Section}"
 @* Rendered on the server for each request (no circuit): every change is an http post that goes through
    authentication and antiforgery checks. *@
 @attribute [ExcludeFromInteractiveRouting]
@@ -7,6 +8,7 @@
 @using System.Security.Cryptography
 @using System.Security.Cryptography.X509Certificates
 @using Microsoft.AspNetCore.Authentication
+@using Dilan.GrpcServiceDiscovery.BlazorServer.Components.Manual
 @using Dilan.GrpcServiceDiscovery.Grpc
 @inject ServerSettings Server
 @inject SettingsAccess Access
@@ -15,14 +17,22 @@
 @inject NavigationManager Navigation
 @inject ServiceDiscoveryService Registry
 
-<PageTitle>Settings - Service Discovery</PageTitle>
+<PageTitle>@Title - Service Discovery</PageTitle>
 
 <div class="page-header">
     <div>
-        <h1>Settings</h1>
+        <h1>@Title</h1>
         <p>Changes made here are saved in the server and win over the configuration files.</p>
     </div>
 </div>
+
+<nav class="tabs" aria-label="Kinds of settings">
+    <a class="tab" href="settings/grpc" aria-current="@Current(GrpcSection)">gRPC server<small>what the services use</small></a>
+    <a class="tab" href="settings/web" aria-current="@Current(WebSection)">This web<small>what people see</small></a>
+    <a class="tab" href="settings/certificate" aria-current="@Current(CertificateSection)">Certificate<small>used by both</small></a>
+</nav>
+
+<style>@ChoiceStyles</style>
 
 <div class="settings-page">
     @if (_message is not null)
@@ -37,7 +47,7 @@
     {
         <div class="notice notice-bad">
             The saved network settings were ignored when the server started: @Server.StartupProblem
-            Correct them below or restore the configuration values.
+            The configuration files are used instead. The next time you save any port or the certificate, the ignored values are forgotten.
         </div>
     }
     @if (Server.RestartPending)
@@ -50,11 +60,14 @@
     @if (!_canEdit)
     {
         <section class="card form-card">
-            <h2>Unlock the settings</h2>
+            <h2>Unlock the settings <a class="learn" href="manual#access" aria-label="Manual: Unlock the settings">Manual</a></h2>
             <p class="help">
                 There is no web login, so settings can only be changed from the server machine. From another machine,
                 type the code written in the server log when it started (in Docker: <code>docker compose logs</code>).
             </p>
+            <div class="illustrations">
+                <Illustration Name="unlock" />
+            </div>
             <EditForm Model="Unlock" FormName="unlock" OnValidSubmit="UnlockSettings">
                 <div class="field">
                     <label for="code">Code</label>
@@ -64,15 +77,19 @@
             </EditForm>
         </section>
     }
-    else
+    else if (_section == GrpcSection)
     {
         <section class="card form-card">
-            <h2>Api key for clients</h2>
+            <h2>Api key for clients <a class="learn" href="manual#access" aria-label="Manual: Api key for clients">Manual</a></h2>
             <p class="help">
                 A shared password between this server and the services that register in it. While it is set, a client
                 without it cannot register nor ask for services. Clients put it in
                 <code>ClientConfigurationOptions.ApiKey</code>. Applies immediately.
             </p>
+            <div class="illustrations">
+                <Illustration Name="api-key" />
+                <Illustration Name="no-api-key" />
+            </div>
             <p>
                 Now: <strong>@(string.IsNullOrEmpty(Options.ApiKey) ? "not required" : "required")</strong>
                 @if (!Options.UseSecureConnection)
@@ -112,11 +129,183 @@
         </section>
 
         <section class="card form-card">
-            <h2>Web login</h2>
+            <h2>Registration times <a class="learn" href="manual#times" aria-label="Manual: Registration times">Manual</a></h2>
+            <p class="help">How often services report and when they are given up. Applies immediately.</p>
+            <EditForm Model="Times" FormName="times" OnValidSubmit="SaveTimes">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="fields">
+                    <div class="field">
+                        <label for="refresh">Refresh time (seconds)</label>
+                        <InputNumber id="refresh" class="input" @bind-Value="Times!.Refresh" readonly="@Locked(SettingsKeys.RefreshTime)" />
+                        <span class="help">How often each service registers again.</span>
+                        <Illustration Name="refresh" />
+                    </div>
+                    <div class="field">
+                        <label for="timeout">Time out (seconds)</label>
+                        <InputNumber id="timeout" class="input" @bind-Value="Times!.TimeOut" readonly="@Locked(SettingsKeys.TimeOut)" />
+                        <span class="help">Without news for this long, a service is offline. Must be longer than the refresh time.</span>
+                        <Illustration Name="time-out" />
+                    </div>
+                    <div class="field">
+                        <label for="remove">Remove offline after (seconds)</label>
+                        <InputNumber id="remove" class="input" @bind-Value="Times!.Remove" readonly="@Locked(SettingsKeys.RemoveOffline)" />
+                        <span class="help">0 keeps them until somebody clears them. Disabled instances are always kept.</span>
+                        <Illustration Name="remove-offline" />
+                    </div>
+                </div>
+                @LockedNote(SettingsKeys.RefreshTime, SettingsKeys.TimeOut, SettingsKeys.RemoveOffline)
+                <div class="buttons">
+                    <button type="submit" class="button">Save times</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="card form-card">
+            <h2>Auto discovery <a class="learn" href="manual#discovery" aria-label="Manual: Auto discovery">Manual</a></h2>
+            <p class="help">
+                The server announces itself on the local network (UDP multicast), so clients without a configured host
+                find it. It does not work from inside Docker. Applies immediately.
+            </p>
+            <EditForm Model="Discovery" FormName="discovery" OnValidSubmit="SaveDiscovery">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <label class="check">
+                    <InputCheckbox @bind-Value="Discovery!.Enabled" disabled="@Locked(SettingsKeys.AutoDiscover)" />
+                    Announce this server
+                </label>
+                <div class="illustrations">
+                    <Illustration Name="announce" />
+                </div>
+                <div class="fields">
+                    <div class="field">
+                        <label for="group">Multicast group</label>
+                        <InputText id="group" class="input" @bind-Value="Discovery!.Group" readonly="@Locked(SettingsKeys.MulticastGroup)" />
+                        <span class="help">224.0.0.0 to 239.255.255.255. Clients must use the same.</span>
+                        <Illustration Name="multicast-group" />
+                    </div>
+                    <div class="field">
+                        <label for="mport">Multicast port</label>
+                        <InputNumber id="mport" class="input" @bind-Value="Discovery!.Port" readonly="@Locked(SettingsKeys.MulticastPort)" />
+                        <span class="help">Clients must use the same.</span>
+                        <Illustration Name="multicast-port" />
+                    </div>
+                    <div class="field">
+                        <label for="freq">Every (seconds)</label>
+                        <InputNumber id="freq" class="input" @bind-Value="Discovery!.Frequency" readonly="@Locked(SettingsKeys.MulticastFrequency)" />
+                        <span class="help">Time between announcements.</span>
+                        <Illustration Name="multicast-every" />
+                    </div>
+                </div>
+                @LockedNote(SettingsKeys.AutoDiscover, SettingsKeys.MulticastGroup, SettingsKeys.MulticastPort, SettingsKeys.MulticastFrequency)
+                <div class="buttons">
+                    <button type="submit" class="button">Save auto discovery</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="card form-card">
+            <h2>Load balancing <a class="learn" href="manual#balancing" aria-label="Manual: Load balancing">Manual</a></h2>
+            <p class="help">
+                How the server chooses one instance when a client calls <code>GetService</code>. Only enabled and healthy
+                instances take part. Applies immediately.
+            </p>
+            <EditForm Model="Balancing" FormName="balancing" OnValidSubmit="SaveBalancing">
+                <div class="field">
+                    <label for="strategy">Default strategy</label>
+                    <InputSelect id="strategy" class="input" @bind-Value="Balancing!.Strategy" disabled="@Locked(SettingsKeys.LoadBalancing)">
+                        @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+                        {
+                            <option value="@strategy">@StrategyTexts.Title(strategy)</option>
+                        }
+                    </InputSelect>
+                </div>
+
+                @* Only the one of the selected strategy is visible, see ChoiceStyles. *@
+                @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+                {
+                    <div class="choice strategy-@strategy">
+                        <Illustration Strategy="strategy" />
+                        <p class="help">@StrategyTexts.Help(strategy)</p>
+                    </div>
+                }
+
+                @if (Balancing.Rows.Count > 0)
+                {
+                    <h3>Per service</h3>
+                    <p class="help">Services that need a different strategy. The list shows the registered services.</p>
+                    <div class="illustrations">
+                        <Illustration Name="per-service" />
+                    </div>
+                    <div class="fields">
+                        @for (var i = 0; i < Balancing.Rows.Count; i++)
+                        {
+                            var row = Balancing.Rows[i];
+                            var key = SettingsKeys.LoadBalancingOverride + row.Name;
+                            <div class="field">
+                                <label for="@($"override{i}")">@row.Name</label>
+                                <input type="hidden" name="Balancing.Rows[@i].Name" value="@row.Name" />
+                                <select id="@($"override{i}")" class="input" name="Balancing.Rows[@i].Strategy" disabled="@Locked(key)">
+                                    <option value="" selected="@string.IsNullOrEmpty(row.Strategy)">Default (@StrategyTexts.Title(Balancing.Strategy))</option>
+                                    @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+                                    {
+                                        <option value="@strategy" selected="@(row.Strategy == strategy.ToString())">@StrategyTexts.Title(strategy)</option>
+                                    }
+                                </select>
+                            </div>
+                        }
+                    </div>
+                }
+                @LockedNote(new[] { SettingsKeys.LoadBalancing }.Concat(Balancing.Rows.Select(n => SettingsKeys.LoadBalancingOverride + n.Name)).ToArray())
+                <div class="buttons">
+                    <button type="submit" class="button">Save load balancing</button>
+                </div>
+            </EditForm>
+        </section>
+
+        <section class="card form-card">
+            <h2>gRPC port and TLS <a class="learn" href="manual#network" aria-label="Manual: gRPC port and TLS">Manual</a></h2>
+            <p class="help">
+                Read when the server starts: <strong>restart it after saving</strong>. They are checked before saving and,
+                if the server still could not start with them, they are ignored so this web stays reachable.
+                The last resort is deleting <code>@Server.Store.FilePath</code>.
+            </p>
+            <EditForm Model="Grpc" FormName="grpc" OnValidSubmit="SaveGrpc">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="fields">
+                    <div class="field">
+                        <label for="grpc">gRPC port</label>
+                        <InputNumber id="grpc" class="input" @bind-Value="Grpc!.Port" readonly="@Locked(SettingsKeys.GrpcPort)" />
+                        <span class="help">Where clients connect. Changing it means changing the clients.</span>
+                        <Illustration Name="grpc-port" />
+                    </div>
+                    <div class="field">
+                        <span class="label">Encryption</span>
+                        <label class="check check-input">
+                            <InputCheckbox @bind-Value="Grpc!.UseTls" disabled="@Locked(SettingsKeys.UseTls)" />
+                            Encrypt gRPC with TLS
+                        </label>
+                        <span class="help">Clients need <code>UseSecureConnection</code> to match. It needs a <a href="settings/certificate">certificate</a>.</span>
+                        <Illustration Name="tls" />
+                    </div>
+                </div>
+                @LockedNote(SettingsKeys.GrpcNetwork)
+                @NetworkButtons("Grpc.Action", SettingsKeys.GrpcNetwork)
+            </EditForm>
+        </section>
+    }
+    else if (_section == WebSection)
+    {
+        <section class="card form-card">
+            <h2>Web login <a class="learn" href="manual#access" aria-label="Manual: Web login">Manual</a></h2>
             <p class="help">
                 Asks for a user and password to see or change anything in this web. Without it, anyone who reaches the
-                web can disable or remove services. Applies immediately and closes the other open sessions.
+                web can see the services, and change them from the server machine. Applies immediately and closes the other open sessions.
             </p>
+            <div class="illustrations">
+                <Illustration Name="login" />
+            </div>
             <p>Now: <strong>@(Authentication.Enabled ? $"required, user '{Authentication.UserName}'" : "not required")</strong></p>
 
             @if (Locked(SettingsKeys.WebUserName))
@@ -154,170 +343,66 @@
         </section>
 
         <section class="card form-card">
-            <h2>Registration times</h2>
-            <p class="help">How often services report and when they are given up. Applies immediately.</p>
-            <EditForm Model="Times" FormName="times" OnValidSubmit="SaveTimes">
-                <DataAnnotationsValidator />
-                <ValidationSummary />
-                <div class="fields">
-                    <div class="field">
-                        <label for="refresh">Refresh time (seconds)</label>
-                        <InputNumber id="refresh" class="input" @bind-Value="Times!.Refresh" readonly="@Locked(SettingsKeys.RefreshTime)" />
-                        <span class="help">How often each service registers again.</span>
-                    </div>
-                    <div class="field">
-                        <label for="timeout">Time out (seconds)</label>
-                        <InputNumber id="timeout" class="input" @bind-Value="Times!.TimeOut" readonly="@Locked(SettingsKeys.TimeOut)" />
-                        <span class="help">Without news for this long, a service is offline. Must be longer than the refresh time.</span>
-                    </div>
-                </div>
-                @LockedNote(SettingsKeys.RefreshTime, SettingsKeys.TimeOut)
-                <div class="buttons">
-                    <button type="submit" class="button">Save times</button>
-                </div>
-            </EditForm>
-        </section>
-
-        <section class="card form-card">
-            <h2>Auto discovery</h2>
+            <h2>Web ports <a class="learn" href="manual#network" aria-label="Manual: web ports">Manual</a></h2>
             <p class="help">
-                The server announces itself on the local network (UDP multicast), so clients without a configured host
-                find it. It does not work from inside Docker. Applies immediately.
-            </p>
-            <EditForm Model="Discovery" FormName="discovery" OnValidSubmit="SaveDiscovery">
-                <DataAnnotationsValidator />
-                <ValidationSummary />
-                <label class="check">
-                    <InputCheckbox @bind-Value="Discovery!.Enabled" disabled="@Locked(SettingsKeys.AutoDiscover)" />
-                    Announce this server
-                </label>
-                <div class="fields">
-                    <div class="field">
-                        <label for="group">Multicast group</label>
-                        <InputText id="group" class="input" @bind-Value="Discovery!.Group" readonly="@Locked(SettingsKeys.MulticastGroup)" />
-                        <span class="help">224.0.0.0 to 239.255.255.255. Clients must use the same.</span>
-                    </div>
-                    <div class="field">
-                        <label for="mport">Multicast port</label>
-                        <InputNumber id="mport" class="input" @bind-Value="Discovery!.Port" readonly="@Locked(SettingsKeys.MulticastPort)" />
-                        <span class="help">Clients must use the same.</span>
-                    </div>
-                    <div class="field">
-                        <label for="freq">Every (seconds)</label>
-                        <InputNumber id="freq" class="input" @bind-Value="Discovery!.Frequency" readonly="@Locked(SettingsKeys.MulticastFrequency)" />
-                        <span class="help">Time between announcements.</span>
-                    </div>
-                </div>
-                @LockedNote(SettingsKeys.AutoDiscover, SettingsKeys.MulticastGroup, SettingsKeys.MulticastPort, SettingsKeys.MulticastFrequency)
-                <div class="buttons">
-                    <button type="submit" class="button">Save auto discovery</button>
-                </div>
-            </EditForm>
-        </section>
-
-        <section class="card form-card">
-            <h2>Load balancing</h2>
-            <p class="help">
-                How the server chooses one instance when a client calls <code>GetService</code>. Only enabled and healthy
-                instances take part. Applies immediately.
-            </p>
-            <EditForm Model="Balancing" FormName="balancing" OnValidSubmit="SaveBalancing">
-                <div class="field">
-                    <label for="strategy">Default strategy</label>
-                    <InputSelect id="strategy" class="input" @bind-Value="Balancing!.Strategy" disabled="@Locked(SettingsKeys.LoadBalancing)">
-                        @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
-                        {
-                            <option value="@strategy">@StrategyTitle(strategy)</option>
-                        }
-                    </InputSelect>
-                    <span class="help">@StrategyHelp(Balancing.Strategy)</span>
-                </div>
-
-                <details class="strategies">
-                    <summary>What each strategy does</summary>
-                    <dl>
-                        @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
-                        {
-                            <dt>@StrategyTitle(strategy)</dt>
-                            <dd>@StrategyHelp(strategy)</dd>
-                        }
-                    </dl>
-                </details>
-
-                @if (Balancing.Rows.Count > 0)
-                {
-                    <h3>Per service</h3>
-                    <p class="help">Services that need a different strategy. The list shows the registered services.</p>
-                    <div class="fields">
-                        @for (var i = 0; i < Balancing.Rows.Count; i++)
-                        {
-                            var row = Balancing.Rows[i];
-                            var key = SettingsKeys.LoadBalancingOverride + row.Name;
-                            <div class="field">
-                                <label for="@($"override{i}")">@row.Name</label>
-                                <input type="hidden" name="Balancing.Rows[@i].Name" value="@row.Name" />
-                                <select id="@($"override{i}")" class="input" name="Balancing.Rows[@i].Strategy" disabled="@Locked(key)">
-                                    <option value="" selected="@string.IsNullOrEmpty(row.Strategy)">Default (@StrategyTitle(Balancing.Strategy))</option>
-                                    @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
-                                    {
-                                        <option value="@strategy" selected="@(row.Strategy == strategy.ToString())">@StrategyTitle(strategy)</option>
-                                    }
-                                </select>
-                            </div>
-                        }
-                    </div>
-                }
-                @LockedNote(new[] { SettingsKeys.LoadBalancing }.Concat(Balancing.Rows.Select(n => SettingsKeys.LoadBalancingOverride + n.Name)).ToArray())
-                <div class="buttons">
-                    <button type="submit" class="button">Save load balancing</button>
-                </div>
-            </EditForm>
-        </section>
-
-        <section class="card form-card">
-            <h2>Ports, TLS and certificate</h2>
-            <p class="help">
-                These are read when the server starts: <strong>restart it after saving</strong>. They are checked before
-                saving and, if the server still could not start with them, they are ignored so this web stays reachable.
+                Where browsers open this web. Read when the server starts: <strong>restart it after saving</strong>. They are
+                checked before saving and, if the server still could not start with them, they are ignored.
                 The last resort is deleting <code>@Server.Store.FilePath</code>.
             </p>
-            <EditForm Model="Network" FormName="network" OnValidSubmit="SaveNetwork">
+            <EditForm Model="Ports" FormName="ports" OnValidSubmit="SavePorts">
                 <DataAnnotationsValidator />
                 <ValidationSummary />
                 <div class="fields">
                     <div class="field">
-                        <label for="grpc">gRPC port</label>
-                        <InputNumber id="grpc" class="input" @bind-Value="Network!.GrpcPort" readonly="@Locked(SettingsKeys.GrpcPort)" />
-                        <span class="help">Where clients connect. Changing it means changing the clients.</span>
+                        <label for="https">HTTPS port</label>
+                        <InputNumber id="https" class="input" @bind-Value="Ports!.Https" readonly="@Locked(SettingsKeys.HttpsPort)" />
+                        <span class="help">0 disables HTTPS. It needs a <a href="settings/certificate">certificate</a>.</span>
+                        <Illustration Name="https-port" />
                     </div>
                     <div class="field">
-                        <label for="https">Web HTTPS port</label>
-                        <InputNumber id="https" class="input" @bind-Value="Network!.HttpsPort" readonly="@Locked(SettingsKeys.HttpsPort)" />
-                        <span class="help">0 disables HTTPS.</span>
-                    </div>
-                    <div class="field">
-                        <label for="http">Web HTTP port</label>
-                        <InputNumber id="http" class="input" @bind-Value="Network!.HttpPort" readonly="@Locked(SettingsKeys.HttpPort)" />
+                        <label for="http">HTTP port</label>
+                        <InputNumber id="http" class="input" @bind-Value="Ports!.Http" readonly="@Locked(SettingsKeys.HttpPort)" />
                         <span class="help">Redirects to HTTPS when it is enabled.</span>
+                        <Illustration Name="http-port" />
                     </div>
                 </div>
+                @LockedNote(SettingsKeys.WebNetwork)
+                @NetworkButtons("Ports.Action", SettingsKeys.WebNetwork)
+            </EditForm>
+        </section>
+    }
+    else
+    {
+        <section class="card form-card">
+            <h2>Certificate <a class="learn" href="manual#network" aria-label="Manual: certificate">Manual</a></h2>
+            <p class="help">
+                One certificate for the <a href="settings/grpc">gRPC port</a> with TLS and the <a href="settings/web">web HTTPS port</a>.
+                Read when the server starts: <strong>restart it after saving</strong>.
+            </p>
+            <p>
+                Now: <strong>@(Server.SavedNetwork.NeedsCertificate ? "needed" : "not needed, TLS and HTTPS are off")</strong>
+            </p>
+            <EditForm Model="Certificate" FormName="certificate" OnValidSubmit="SaveCertificate">
+                <DataAnnotationsValidator />
+                <ValidationSummary />
+                <div class="field">
+                    <label for="source">Certificate comes from</label>
+                    <InputSelect id="source" class="input" @bind-Value="Certificate!.FromFile" disabled="@Locked(SettingsKeys.UseCertificateFile)">
+                        @* Blazor does not mark the selected option by itself when the options are constant. *@
+                        <option value="false" selected="@(!Certificate.FromFile)">Windows certificate store</option>
+                        <option value="true" selected="@Certificate.FromFile">A pfx file</option>
+                    </InputSelect>
+                </div>
 
-                <label class="check">
-                    <InputCheckbox @bind-Value="Network!.UseTls" disabled="@Locked(SettingsKeys.UseTls)" />
-                    Encrypt gRPC with TLS (clients need <code>UseSecureConnection</code> to match)
-                </label>
-
-                <div class="fields">
-                    <div class="field">
-                        <label for="source">Certificate comes from</label>
-                        <InputSelect id="source" class="input" @bind-Value="Network!.FromFile" disabled="@Locked(SettingsKeys.UseCertificateFile)">
-                            <option value="false">Windows certificate store</option>
-                            <option value="true">A pfx file</option>
-                        </InputSelect>
+                @* Only the fields of the selected source are visible, see ChoiceStyles. *@
+                <div class="choice source-false">
+                    <div class="illustrations">
+                        <Illustration Name="certificate-store" />
+                        <Illustration Name="certificate-name" />
                     </div>
                     <div class="field">
-                        <label for="name">Store: certificate name or thumbprint</label>
-                        <InputText id="name" class="input" list="certificates" @bind-Value="Network!.CertificateName" readonly="@Locked(SettingsKeys.CertificateName)" />
+                        <label for="name">Certificate name or thumbprint</label>
+                        <InputText id="name" class="input" list="certificates" @bind-Value="Certificate!.StoreName" readonly="@Locked(SettingsKeys.CertificateName)" />
                         <datalist id="certificates">
                             @foreach (var certificate in _certificates)
                             {
@@ -326,26 +411,30 @@
                         </datalist>
                         <span class="help">Searched in the Personal store of the server user and of the machine.</span>
                     </div>
-                    <div class="field">
-                        <label for="path">File: path of the pfx</label>
-                        <InputText id="path" class="input" @bind-Value="Network!.CertificatePath" readonly="@Locked(SettingsKeys.CertificatePath)" />
-                        <span class="help">A path in the server. Relative paths start at the application folder.</span>
+                </div>
+
+                <div class="choice source-true">
+                    <div class="illustrations">
+                        <Illustration Name="certificate-file" />
                     </div>
-                    <div class="field">
-                        <label for="certpassword">File: password</label>
-                        <InputText id="certpassword" type="password" class="input" @bind-Value="Network!.CertificatePassword"
-                                   readonly="@Locked(SettingsKeys.CertificatePassword)" autocomplete="new-password" />
-                        <span class="help">Leave empty to keep the current one.</span>
+                    <div class="fields">
+                        <div class="field">
+                            <label for="path">Path of the pfx</label>
+                            <InputText id="path" class="input" @bind-Value="Certificate!.Path" readonly="@Locked(SettingsKeys.CertificatePath)" />
+                            <span class="help">A path in the server. Relative paths start at the application folder.</span>
+                            <Illustration Name="pfx-path" />
+                        </div>
+                        <div class="field">
+                            <label for="certpassword">Password of the pfx</label>
+                            <InputText id="certpassword" type="password" class="input" @bind-Value="Certificate!.Password"
+                                       readonly="@Locked(SettingsKeys.CertificatePassword)" autocomplete="new-password" />
+                            <span class="help">Leave empty to keep the current one.</span>
+                            <Illustration Name="pfx-password" />
+                        </div>
                     </div>
                 </div>
-                @LockedNote(SettingsKeys.Network)
-                <div class="buttons">
-                    <button type="submit" class="button" name="Network.Action" value="save">Check and save</button>
-                    @if (Server.Store.IsSet(SettingsKeys.Network))
-                    {
-                        <button type="submit" class="button" name="Network.Action" value="reset">Restore configuration values</button>
-                    }
-                </div>
+                @LockedNote(SettingsKeys.Certificate)
+                @NetworkButtons("Certificate.Action", SettingsKeys.Certificate)
             </EditForm>
         </section>
     }
@@ -361,8 +450,42 @@
     [SupplyParameterFromForm(FormName = "login")] private LoginModel? Login { get; set; }
     [SupplyParameterFromForm(FormName = "times")] private TimesModel? Times { get; set; }
     [SupplyParameterFromForm(FormName = "discovery")] private DiscoveryModel? Discovery { get; set; }
-    [SupplyParameterFromForm(FormName = "network")] private NetworkModel? Network { get; set; }
+    [SupplyParameterFromForm(FormName = "grpc")] private GrpcModel? Grpc { get; set; }
+    [SupplyParameterFromForm(FormName = "ports")] private PortsModel? Ports { get; set; }
+    [SupplyParameterFromForm(FormName = "certificate")] private CertificateModel? Certificate { get; set; }
     [SupplyParameterFromForm(FormName = "balancing")] private BalancingModel? Balancing { get; set; }
+
+    private const string GrpcSection = "grpc";
+    private const string WebSection = "web";
+    private const string CertificateSection = "certificate";
+
+    /// <summary>
+    /// Kind of settings to show, the ones of gRPC if empty or unknown.
+    /// </summary>
+    [Parameter]
+    public string? Section { get; set; }
+
+    private string _section = GrpcSection;
+
+    private string Title => _section switch
+    {
+        WebSection => "Web settings",
+        CertificateSection => "Certificate settings",
+        _ => "gRPC settings"
+    };
+
+    private string? Current(string section) => _section == section ? "page" : null;
+
+    /// <summary>
+    /// Shows only what belongs to the option selected in a list, without scripts. A browser that does not know
+    /// "has" ignores the rules and shows everything. Without quotes nor line breaks, which would be encoded.
+    /// </summary>
+    private static readonly string ChoiceStyles = string.Join(" ",
+        Enum.GetNames<LoadBalancingStrategy>().Select(n => HideUnlessSelected("strategy", n))
+            .Concat(new[] { "true", "false" }.Select(n => HideUnlessSelected("source", n))));
+
+    private static string HideUnlessSelected(string list, string value) =>
+        $"form:not(:has(#{list} option[value={value}]:checked)) .{list}-{value} {{ display: none; }}";
 
     private bool _canEdit;
     private string? _message;
@@ -384,10 +507,11 @@
             _ => null
         };
         _canEdit = Access.CanEdit(Http);
+        _section = Section?.ToLowerInvariant() is WebSection or CertificateSection ? Section.ToLowerInvariant() : GrpcSection;
         Unlock ??= new UnlockModel();
         Key ??= new ApiKeyModel();
         Login ??= new LoginModel { UserName = Authentication.UserName };
-        Times ??= new TimesModel { Refresh = Options.RefreshTimeInSeconds, TimeOut = Options.TimeOutInSeconds };
+        Times ??= new TimesModel { Refresh = Options.RefreshTimeInSeconds, TimeOut = Options.TimeOutInSeconds, Remove = Options.RemoveOfflineAfterSeconds };
         Discovery ??= new DiscoveryModel
         {
             Enabled = Options.EnableAutoDiscover,
@@ -395,7 +519,7 @@
             Port = Options.AutoDiscoverPort,
             Frequency = Options.AutoDiscoverFreq
         };
-        Network ??= CurrentNetwork();
+        ShowNetwork(false);
         Balancing ??= CurrentBalancing();
         _certificates = StoreCertificateNames();
     }
@@ -455,34 +579,6 @@
         };
     }
 
-    private static string StrategyTitle(LoadBalancingStrategy strategy) => strategy switch
-    {
-        LoadBalancingStrategy.RoundRobin => "Round robin",
-        LoadBalancingStrategy.WeightedRoundRobin => "Weighted round robin",
-        LoadBalancingStrategy.Random => "Random",
-        LoadBalancingStrategy.LeastConnections => "Least connections",
-        LoadBalancingStrategy.PowerOfTwoChoices => "Power of two choices",
-        LoadBalancingStrategy.LeastResponseTime => "Least response time",
-        LoadBalancingStrategy.ResourceBased => "Resource based (CPU)",
-        LoadBalancingStrategy.ConsistentHash => "Consistent hash (sticky)",
-        LoadBalancingStrategy.Principal => "Principal (active - passive)",
-        _ => strategy.ToString()
-    };
-
-    private static string StrategyHelp(LoadBalancingStrategy strategy) => strategy switch
-    {
-        LoadBalancingStrategy.RoundRobin => "Each instance in turn. Simple and predictable, good when the instances are alike.",
-        LoadBalancingStrategy.WeightedRoundRobin => "In turn, giving each instance a share proportional to its Weight (client option). For machines of different power.",
-        LoadBalancingStrategy.Random => "A random instance, more likely the higher its Weight.",
-        LoadBalancingStrategy.LeastConnections => "The instance with the fewest requests in progress for its Weight. Services report them with TrackRequest; without it, the fewest handed out since the last report.",
-        LoadBalancingStrategy.PowerOfTwoChoices => "Two random instances, keeping the one with fewer requests in progress. Avoids every caller rushing to the same instance with data a few seconds old.",
-        LoadBalancingStrategy.LeastResponseTime => "The fastest instance, taking into account its requests in progress. Services report it with TrackRequest.",
-        LoadBalancingStrategy.ResourceBased => "Random, more likely the more free CPU an instance has. Uses the Cpu of SystemInfoMetadataProvider.",
-        LoadBalancingStrategy.ConsistentHash => "The same key always gets the same instance (sessions, caches). The key is sent by the caller, or its IP address.",
-        LoadBalancingStrategy.Principal => "Always the principal instance, the others only when there is no principal.",
-        _ => string.Empty
-    };
-
     private void UnlockSettings()
     {
         if (Access.TryUnlock(Http, Unlock!.Code))
@@ -540,7 +636,7 @@
                 [SettingsKeys.WebPasswordHash] = string.Empty
             });
             await Http.SignOutAsync();
-            Navigation.NavigateTo("settings?done=login-removed");
+            Navigation.NavigateTo("settings/web?done=login-removed");
             return;
         }
 
@@ -569,7 +665,7 @@
         // Whoever sets the login stays logged in. The page is loaded again: the antiforgery tokens of this
         // one belong to the previous identity and its forms would be rejected.
         await Http.SignInWebAsync(Authentication);
-        Navigation.NavigateTo("settings?done=login");
+        Navigation.NavigateTo("settings/web?done=login");
     }
 
     private async Task SaveTimes()
@@ -586,7 +682,8 @@
         await Save(new Dictionary<string, string>
         {
             [SettingsKeys.RefreshTime] = Times.Refresh.ToString(),
-            [SettingsKeys.TimeOut] = Times.TimeOut.ToString()
+            [SettingsKeys.TimeOut] = Times.TimeOut.ToString(),
+            [SettingsKeys.RemoveOffline] = Times.Remove.ToString()
         });
         _message = "Times saved.";
     }
@@ -613,40 +710,54 @@
         _message = "Auto discovery saved.";
     }
 
-    private void SaveNetwork()
+    private void SaveGrpc() => SaveNetwork(Grpc!.Action, SettingsKeys.GrpcNetwork, new Dictionary<string, string>
+    {
+        [SettingsKeys.GrpcPort] = Grpc.Port.ToString(),
+        [SettingsKeys.UseTls] = Grpc.UseTls.ToString()
+    });
+
+    private void SavePorts() => SaveNetwork(Ports!.Action, SettingsKeys.WebNetwork, new Dictionary<string, string>
+    {
+        [SettingsKeys.HttpPort] = Ports.Http.ToString(),
+        [SettingsKeys.HttpsPort] = Ports.Https.ToString()
+    });
+
+    private void SaveCertificate()
+    {
+        var changes = new Dictionary<string, string>
+        {
+            [SettingsKeys.UseCertificateFile] = Certificate!.FromFile.ToString(),
+            [SettingsKeys.CertificateName] = Certificate.StoreName?.Trim() ?? string.Empty,
+            [SettingsKeys.CertificatePath] = Certificate.Path?.Trim() ?? string.Empty
+        };
+
+        // Empty keeps the current one. It is never sent back in the page.
+        if (!string.IsNullOrEmpty(Certificate.Password))
+            changes[SettingsKeys.CertificatePassword] = Certificate.Password;
+
+        Certificate.Password = null;
+        SaveNetwork(Certificate.Action, SettingsKeys.Certificate, changes);
+    }
+
+    /// <summary>
+    /// Checks and saves the values of one of the forms that need a restart.
+    /// </summary>
+    /// <param name="action">Button that was pressed.</param>
+    /// <param name="keys">Settings of the form.</param>
+    /// <param name="changes">Values to save. Not used when restoring the configuration.</param>
+    private void SaveNetwork(string? action, string[] keys, Dictionary<string, string> changes)
     {
         if (!_canEdit)
             return;
 
-        if (Network!.Action == "reset")
-        {
-            Server.Store.Reset(SettingsKeys.Network);
-            Network = CurrentNetwork();
-            _message = "The configuration values will be used.";
-            return;
-        }
+        var reset = action == "reset";
 
-        var current = Server.SavedNetwork;
-        var typedPassword = Network.CertificatePassword;
-        Network.CertificatePassword = null;
-
-        // Locked values keep what the environment says, whatever was posted.
-        T Pick<T>(string key, T posted, T kept) => Locked(key) ? kept : posted;
-
-        var candidate = new NetworkSettings(
-            Pick(SettingsKeys.HttpPort, Network.HttpPort, current.HttpPort),
-            Pick(SettingsKeys.HttpsPort, Network.HttpsPort, current.HttpsPort),
-            Pick(SettingsKeys.GrpcPort, Network.GrpcPort, current.GrpcPort),
-            Pick(SettingsKeys.UseTls, Network.UseTls, current.UseTls),
-            Pick(SettingsKeys.UseCertificateFile, Network.FromFile, current.UseCertificateFile),
-            Pick(SettingsKeys.CertificateName, Network.CertificateName?.Trim() ?? string.Empty, current.CertificateName),
-            Pick(SettingsKeys.CertificatePath, Network.CertificatePath?.Trim() ?? string.Empty, current.CertificatePath),
-            Pick(SettingsKeys.CertificatePassword,
-                string.IsNullOrEmpty(typedPassword) ? current.CertificatePassword : typedPassword,
-                current.CertificatePassword));
+        if (reset)
+            changes.Clear();
 
         // The ports this server is listening on are busy because of itself.
-        var problem = candidate.FindProblem(Started.Network.HttpPort, Started.Network.HttpsPort, Started.Network.GrpcPort);
+        var problem = NetworkSettings.From(Server.Store.Preview(keys, changes))
+            .FindProblem(Started.Network.HttpPort, Started.Network.HttpsPort, Started.Network.GrpcPort);
 
         if (problem is not null)
         {
@@ -654,27 +765,10 @@
             return;
         }
 
-        var changes = new Dictionary<string, string>
-        {
-            [SettingsKeys.HttpPort] = candidate.HttpPort.ToString(),
-            [SettingsKeys.HttpsPort] = candidate.HttpsPort.ToString(),
-            [SettingsKeys.GrpcPort] = candidate.GrpcPort.ToString(),
-            [SettingsKeys.UseTls] = candidate.UseTls.ToString(),
-            [SettingsKeys.UseCertificateFile] = candidate.UseCertificateFile.ToString(),
-            [SettingsKeys.CertificateName] = candidate.CertificateName,
-            [SettingsKeys.CertificatePath] = candidate.CertificatePath
-        };
-
-        if (!string.IsNullOrEmpty(typedPassword))
-        {
-            changes[SettingsKeys.CertificatePassword] = candidate.CertificatePassword;
-        }
-
-        Server.Store.Set(changes);
-        Network = CurrentNetwork();
-        _message = Server.RestartPending
-            ? "Saved. Restart the server to apply it."
-            : "Saved. Nothing differs from what the server is using.";
+        Server.Store.Replace(keys, changes);
+        ShowNetwork(true);
+        _message = (reset ? "The configuration values will be used." : "Saved.") +
+                   (Server.RestartPending ? " Restart the server to apply it." : " Nothing differs from what the server is using.");
     }
 
     [Inject]
@@ -686,20 +780,22 @@
         await Server.ApplyAsync();
     }
 
-    private NetworkModel CurrentNetwork()
+    /// <summary>
+    /// Fills the forms that need a restart with the saved values.
+    /// </summary>
+    /// <param name="again">True to replace what was posted.</param>
+    private void ShowNetwork(bool again)
     {
         var saved = Server.SavedNetwork;
 
-        return new NetworkModel
-        {
-            HttpPort = saved.HttpPort,
-            HttpsPort = saved.HttpsPort,
-            GrpcPort = saved.GrpcPort,
-            UseTls = saved.UseTls,
-            FromFile = saved.UseCertificateFile,
-            CertificateName = saved.CertificateName,
-            CertificatePath = saved.CertificatePath
-        };
+        if (again || Grpc is null)
+            Grpc = new GrpcModel { Port = saved.GrpcPort, UseTls = saved.UseTls };
+
+        if (again || Ports is null)
+            Ports = new PortsModel { Http = saved.HttpPort, Https = saved.HttpsPort };
+
+        if (again || Certificate is null)
+            Certificate = new CertificateModel { FromFile = saved.UseCertificateFile, StoreName = saved.CertificateName, Path = saved.CertificatePath };
     }
 
     private bool Locked(string key) => Server.Store.IsLocked(key);
@@ -717,6 +813,16 @@
         builder.AddContent(2, $"Fixed by environment variables or arguments, change them there: {string.Join(", ", locked)}.");
         builder.CloseElement();
     };
+
+    // Buttons of the forms that need a restart.
+    private RenderFragment NetworkButtons(string name, string[] keys) =>
+        @<div class="buttons">
+            <button type="submit" class="button" name="@name" value="save">Check and save</button>
+            @if (Server.Store.IsSet(keys))
+            {
+                <button type="submit" class="button" name="@name" value="reset">Restore configuration values</button>
+            }
+        </div>;
 
     // Names of the certificates with private key, offered as suggestions.
     private static List<string> StoreCertificateNames()
@@ -744,9 +850,16 @@
 
     private sealed class BalancingModel
     {
+        private List<OverrideRow> _rows = new();
+
         public LoadBalancingStrategy Strategy { get; set; }
 
-        public List<OverrideRow> Rows { get; set; } = new();
+        // Without registered services the form has no rows, and then it is filled with null.
+        public List<OverrideRow> Rows
+        {
+            get => _rows;
+            set => _rows = value ?? new List<OverrideRow>();
+        }
     }
 
     private sealed class OverrideRow
@@ -789,6 +902,9 @@
 
         [Range(2, 86400, ErrorMessage = "The time out goes from 2 to 86400 seconds.")]
         public int TimeOut { get; set; }
+
+        [Range(0, 31536000, ErrorMessage = "Offline instances can be removed after 0 (never) to 31536000 seconds.")]
+        public int Remove { get; set; }
     }
 
     private sealed class DiscoveryModel
@@ -804,23 +920,33 @@
         public int Frequency { get; set; }
     }
 
-    private sealed class NetworkModel
+    private sealed class GrpcModel
     {
-        public int HttpPort { get; set; }
-
-        public int HttpsPort { get; set; }
-
-        public int GrpcPort { get; set; }
+        public int Port { get; set; }
 
         public bool UseTls { get; set; }
 
+        public string? Action { get; set; }
+    }
+
+    private sealed class PortsModel
+    {
+        public int Http { get; set; }
+
+        public int Https { get; set; }
+
+        public string? Action { get; set; }
+    }
+
+    private sealed class CertificateModel
+    {
         public bool FromFile { get; set; }
 
-        public string? CertificateName { get; set; }
+        public string? StoreName { get; set; }
 
-        public string? CertificatePath { get; set; }
+        public string? Path { get; set; }
 
-        public string? CertificatePassword { get; set; }
+        public string? Password { get; set; }
 
         public string? Action { get; set; }
     }

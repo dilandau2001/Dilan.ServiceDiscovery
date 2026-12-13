@@ -37,7 +37,7 @@ The server uses a certificate to encrypt the communication. If you already have
 - Windows asks if you want to trust the certificate. Say **Yes**.
 - If other computers will connect, add their way of reaching this one with `-ExtraDnsNames` or `-ExtraIpAddresses`.
 
-## Step 2. Tell Docker the password (only once)
+## Step 2. Tell Docker the passwords (only once)
 
 Create a file called `.env` next to `docker-compose.yml`:
 
@@ -45,11 +45,18 @@ Create a file called `.env` next to `docker-compose.yml`:
 notepad .env
 ```
 
-Write this line, with your password, and save:
+Write these lines, with your own values, and save:
 
 ```
 CERT_PASSWORD=yourpassword
+API_KEY=a-long-secret-for-clients
+WEB_USER=admin
+WEB_PASSWORD=another-secret
 ```
+
+- `CERT_PASSWORD` is the one of step 1.
+- `API_KEY`: the services need it to register. `WEB_USER` and `WEB_PASSWORD`: to enter the web.
+- They are required because the ports are open to your network. To leave one of the protections out, write it empty (`API_KEY=`).
 
 Never commit `.env` or the `.pfx` file to git. Both are already ignored.
 
@@ -68,7 +75,7 @@ The first time takes a few minutes.
 docker compose ps
 ```
 
-The status must say `Up`.
+The status must say `Up` and, after some seconds, `(healthy)`.
 
 ```powershell
 docker compose logs
@@ -77,37 +84,37 @@ docker compose logs
 You should see that it is listening on ports 5294, 5295 and 6000, without errors.
 
 - The warning `No XML encryptor configured` is normal here.
-- Find the line `... use the code XXXXXXXXXXXX` and keep the code for step 7.
 
 In Docker Desktop you will now see the image under **Images**, the container under **Containers** and the data under **Volumes**.
 
 ## Step 5. Open the web
 
 Go to <https://localhost:5295>. (<http://localhost:5294> takes you there too.)
+Enter with `WEB_USER` and `WEB_PASSWORD`.
+The [Manual](https://localhost:5295/manual/start) has the code for your services and explains each option. It does not need the login.
 
 ## Step 6. Register a test client
 
 Open **another** PowerShell window in the repository folder:
 
 ```powershell
-dotnet run --project Test/Samples/SampleClient1 -- --name Demo --callback-port 5000
+dotnet run --project Test/Samples/SampleClient1 -- --name Demo --callback-port 5000 --api-key a-long-secret-for-clients
 ```
 
 1. It must say `Connected: the service is registered.`
 2. Press `1` and Enter: it finds `Demo`.
 3. `Demo` appears in the web.
-4. Press Enter to close the client. After a few seconds the web shows it as offline.
+4. Press Enter to close the client. The web shows it as offline.
 
 ## Step 7. Change settings from the web
 
 1. Go to <https://localhost:5295/settings>.
-2. It asks for a code, because for Docker your PC is "another machine". Use the code from the logs.
-   A new code is written every time the server starts: always use the last one.
-3. Change what you need and save.
+2. Change what you need and save. The values written in `.env` can only be changed there.
+
+If you left the web login empty, it asks for a code, because for Docker your PC is "another machine". Use the one in the last
+line of the logs. There is a new one every time the server starts.
 
 Your settings are kept in a volume, so they survive when the container is recreated.
-
-To require an api key to the clients, generate it in this page and start the test client with `--api-key <key>`.
 
 ## Everyday commands
 
@@ -125,15 +132,10 @@ If you do not stop it, it starts again by itself when Docker Desktop starts.
 **Do not press "Run" on the image** in Docker Desktop: that new container has no certificate nor password.
 Always create the container with `docker compose`.
 
-## Optional security in `.env`
+## Optional: metrics for Prometheus
 
-```
-API_KEY=a-long-secret-for-clients
-WEB_USER=admin
-WEB_PASSWORD=another-secret
-```
-
-Run `docker compose up -d` again to apply them. Values set here cannot be changed from the Settings page.
+Add `METRICS_TOKEN=a-third-secret` to `.env` and run `docker compose up -d` again. Prometheus reads
+`https://localhost:5295/metrics` with that token. See [Metrics and health](README.md#metrics-and-health).
 
 ## Why does auto discovery not work in Docker?
 
@@ -161,7 +163,7 @@ So `docker-compose.yml` disables it. What you can do:
 | What you see | What to do |
 |---|---|
 | `failed to connect to the docker API` | Docker Desktop is not running. Open it and wait until it is ready. |
-| `Set CERT_PASSWORD in a .env file` | Step 2 is missing, or you are in the wrong folder. |
+| `Set CERT_PASSWORD...`, `Set API_KEY...`, `Set WEB_USER...` | Something of step 2 is missing, or you are in the wrong folder. |
 | `port is already allocated` | Something else uses 5294, 5295 or 6000. Close it. |
 | The container restarts again and again | Look at `docker compose logs`. Usually a wrong password or a missing `.pfx`. |
 | The browser or the client rejects the certificate | Create it with `-Trust`, and connect with a name included in it. |
@@ -187,6 +189,9 @@ docker run -d --name dilansd `
   -e ServiceConfigurationOptions__CertificateFilePath=/certs/server.pfx `
   -e ServiceConfigurationOptions__UseCertificateFilePassword="YOUR_PASSWORD" `
   -e ServiceConfigurationOptions__EnableAutoDiscover=false `
+  -e ServiceConfigurationOptions__ApiKey="YOUR_API_KEY" `
+  -e WebAuthentication__UserName="YOUR_USER" `
+  -e WebAuthentication__Password="YOUR_WEB_PASSWORD" `
   -v "${PWD}\Src\BlazorServer\dilan.serviceDiscovery.pfx:/certs/server.pfx:ro" `
   -v websettings:/app/web-settings `
   -v dataprotection:/home/app/.aspnet/DataProtection-Keys `

@@ -1,0 +1,177 @@
+@page "/manual"
+@* Public even with the web login enabled, so:
+   - It never shows data nor current settings of this server.
+   - It must stay a static page. An interactive one would open a circuit to a visitor without a session, and the
+     navigation inside a circuit does not check the login again. *@
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@using Dilan.GrpcServiceDiscovery.BlazorServer.Components.Manual
+@using Dilan.GrpcServiceDiscovery.Grpc
+
+<PageTitle>Manual - Service Discovery</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1>Manual</h1>
+        <p>What each option of this web does, with a picture of each one.</p>
+    </div>
+</div>
+
+<ManualTabs />
+
+<nav class="manual-index" aria-label="Sections of the manual">
+    <a href="manual#start">How it works</a>
+    <a href="manual#services">Services</a>
+    <a href="manual#access">Access</a>
+    <a href="manual#times">Registration times</a>
+    <a href="manual#discovery">Auto discovery</a>
+    <a href="manual#balancing">Load balancing</a>
+    <a href="manual#network">Ports, TLS and certificate</a>
+</nav>
+
+<section class="manual-section" id="start">
+    <h2>How it works</h2>
+    <p>Services say where they are, and whoever needs one asks for it. The calls between them do not go through this server.</p>
+    <div class="options">
+        <ManualOption Name="register" Title="1. Services register">
+            <p>Each running copy of a service is an <strong>instance</strong>. It registers again every few seconds, so the server knows it is alive.</p>
+        </ManualOption>
+        <ManualOption Name="ask" Title="2. A caller asks">
+            <p><code>FindService</code> returns all the instances, and <code>GetService</code> only one, chosen by the <a href="manual#balancing">load balancing</a>.</p>
+        </ManualOption>
+        <ManualOption Name="call" Title="3. It calls the service">
+            <p>If this server stops, the callers keep using the instances they already know.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<section class="manual-section" id="services">
+    <h2>Services</h2>
+    <p>The <a href="services">Services</a> page shows every instance and lets you act on them.</p>
+    <div class="options">
+        <ManualOption Name="enabled" Title="Enabled" Initial="on">
+            <p>Switch an instance off to stop handing it out, for example before maintenance. The service keeps running, and who already has its address can still call it.</p>
+        </ManualOption>
+        <ManualOption Name="clear" Title="Clear offline">
+            <p>Removes from the list the instances that are offline. If one comes back, it registers again by itself.</p>
+        </ManualOption>
+        <ManualOption Name="health" Title="Health filter" Initial="All">
+            <p>Shows only the instances in one state. Each service reports its own health, and only the healthy ones are handed out.</p>
+        </ManualOption>
+        <ManualOption Name="problems" Title="Connection problems">
+            <p>Appears when a registered service cannot connect to another one. That caller uses other instances meanwhile. Check the network and the firewalls between them.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<section class="manual-section" id="access">
+    <h2>Access</h2>
+    <p>The api key is for the services, in <a href="settings/grpc">gRPC settings</a>. The login is for the people, in <a href="settings/web">web settings</a>.</p>
+    <div class="options">
+        <ManualOption Name="api-key" Title="Require an api key">
+            <p><strong>Generate a key</strong> creates a strong one and shows it only once. <strong>Save my key</strong> uses the one you type. Put it in <code>ClientConfigurationOptions.ApiKey</code> of every service: the ones with the previous key stop registering at once.</p>
+        </ManualOption>
+        <ManualOption Name="no-api-key" Title="Stop requiring a key">
+            <p>Any machine that reaches the gRPC port can register and search. Only for tests or isolated networks.</p>
+        </ManualOption>
+        <ManualOption Name="login" Title="Web login" Initial="off">
+            <p>One user and password for this web. Changing them closes the other open sessions. <strong>Remove the login</strong> leaves the web visible to everybody. This manual is always public.</p>
+        </ManualOption>
+        <ManualOption Name="unlock" Title="Unlock code">
+            <p>Without a web login, only the server machine can make changes. From another one, type the code written in the server log. It changes on every start and lasts one hour in your browser.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<section class="manual-section" id="times">
+    <h2>Registration times</h2>
+    <p>The life of an instance, from its last registration until it disappears from the list.</p>
+    <div class="options">
+        <ManualOption Name="refresh" Title="Refresh time" Initial="3 seconds">
+            <p>How often each service registers again. Shorter means fresher data and more traffic.</p>
+        </ManualOption>
+        <ManualOption Name="time-out" Title="Time out" Initial="10 seconds">
+            <p>Without news for this long, the instance is offline and is not handed out. Use at least three times the refresh time, so one lost message does not matter.</p>
+        </ManualOption>
+        <ManualOption Name="remove-offline" Title="Remove offline after" Initial="3600 seconds">
+            <p>Keeps the list clean. With <code>0</code> they stay until somebody clears them. Disabled instances are always kept, so they are still disabled when they come back.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<section class="manual-section" id="discovery">
+    <h2>Auto discovery</h2>
+    <p>Lets the services find this server without writing its address in each one.</p>
+    <div class="options">
+        <ManualOption Name="announce" Title="Announce this server" Initial="on">
+            <p>Services with an empty <code>DiscoveryServerHost</code> wait for the announcement. It only reaches the local network and does not work from inside Docker: write the address of the server there.</p>
+        </ManualOption>
+        <ManualOption Name="multicast-group" Title="Multicast group" Initial="224.0.0.100">
+            <p>The address of the announcements, like the channel of a radio. From 224.0.0.0 to 239.255.255.255, and the same in the services (<code>AutoDiscoverMulticastGroup</code>).</p>
+        </ManualOption>
+        <ManualOption Name="multicast-port" Title="Multicast port" Initial="5478">
+            <p>The same in the services (<code>AutoDiscoverPort</code>). It is UDP: open it in the firewall of their machines.</p>
+        </ManualOption>
+        <ManualOption Name="multicast-every" Title="Every" Initial="5 seconds">
+            <p>Time between announcements. A service that starts waits for the next one, at most this long.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<section class="manual-section" id="balancing">
+    <h2>Load balancing</h2>
+    <p>Which instance <code>GetService</code> returns when there are several. Only the enabled and healthy ones take part. The numbers on the arrows are the order of the calls.</p>
+    <div class="options">
+        @foreach (var strategy in Enum.GetValues<LoadBalancingStrategy>())
+        {
+            <ManualOption Title="@StrategyTexts.Title(strategy)" Strategy="strategy" Initial="@(strategy == default ? "selected" : null)">
+                    <p>@StrategyTexts.Help(strategy)</p>
+            </ManualOption>
+        }
+        <ManualOption Name="per-service" Title="Per service" Initial="Default">
+            <p>Gives a service its own strategy. The others keep the default one. The service appears here after it registers.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<section class="manual-section" id="network">
+    <h2>Ports, TLS and certificate</h2>
+    <p>These are read when the server starts: restart it after saving.</p>
+    <div class="options">
+        <ManualOption Name="grpc-port" Title="gRPC port" Initial="6000">
+            <p>Where the services connect (<code>ClientConfigurationOptions.Port</code>). If you change it, change it in all of them. It does not open in a browser.</p>
+        </ManualOption>
+        <ManualOption Name="https-port" Title="Web HTTPS port" Initial="5295">
+            <p>Encrypted address of this web. It uses the certificate below. <code>0</code> disables it, and then the passwords travel in clear text.</p>
+        </ManualOption>
+        <ManualOption Name="http-port" Title="Web HTTP port" Initial="5294">
+            <p>Without encryption. While HTTPS is enabled it only sends the browser there.</p>
+        </ManualOption>
+        <ManualOption Name="tls" Title="Encrypt gRPC with TLS" Initial="on">
+            <p>Protects the registrations and the api key. The services must use the same value in <code>UseSecureConnection</code> and trust the certificate.</p>
+        </ManualOption>
+        <ManualOption Name="certificate-store" Title="Certificate: Windows store" Initial="selected">
+            <p>For Windows servers. The certificate is installed in the Personal store of the server user or of the machine, with its private key.</p>
+        </ManualOption>
+        <ManualOption Name="certificate-name" Title="Certificate name or thumbprint" Initial="dilan.ServiceDiscovery">
+            <p>Which certificate of the store to use. The name should be the one the services use to reach the server. With several of the same name, write the thumbprint, which is unique.</p>
+        </ManualOption>
+        <ManualOption Name="certificate-file" Title="Certificate: a pfx file">
+            <p>For Linux, Docker, or when you prefer a file. It contains the certificate and its private key: keep it out of the source code.</p>
+        </ManualOption>
+        <ManualOption Name="pfx-path" Title="Path of the pfx" Initial="dilan.serviceDiscovery.pfx">
+            <p>A path of the server machine, not of yours. The user that runs the server must be able to read the file.</p>
+        </ManualOption>
+        <ManualOption Name="pfx-password" Title="Password of the pfx">
+            <p>The one written when the file was created. Leave it empty to keep the current one.</p>
+        </ManualOption>
+        <ManualOption Name="restore" Title="Restore configuration values">
+            <p>Forgets the ports and certificate saved from this web, and goes back to the ones of the configuration files. It appears when there is something saved.</p>
+        </ManualOption>
+    </div>
+</section>
+
+<p class="help">
+    There are more options, only for the configuration files and for the services, in the
+    <a href="https://github.com/dilandau2001/Dilan.ServiceDiscovery#readme" target="_blank" rel="noopener">documentation</a>.
+</p>

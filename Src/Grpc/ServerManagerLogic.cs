@@ -28,14 +28,17 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private readonly ConcurrentDictionary<string, string> _tokenPassingDictionary = new ConcurrentDictionary<string, string>();
 
         /// <summary>
-        /// Cached list of valid servers with service name as key.
-        /// Always keep the list of valid services (enabled and healthy) given the service name.
+        /// Longest accepted service name, host or scope.
         /// </summary>
-        private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, ServiceModel>> _cachedValid =
-            new ConcurrentDictionary<string, ConcurrentDictionary<string, ServiceModel>>();
+        private const int MaxTextLength = 256;
 
         /// <summary>
-        /// Copy of each cached list as an array sorted by id, replaced when the list changes.
+        /// Maximum size of the metadata of an instance, in characters.
+        /// </summary>
+        private const int MaxMetadataLength = 64 * 1024;
+
+        /// <summary>
+        /// Available instances (enabled and healthy) of each service name, sorted by id. The array is replaced when it changes.
         /// Searches read it without locks and the load balancer gets the instances always in the same order.
         /// </summary>
         private readonly ConcurrentDictionary<string, ServiceModel[]> _snapshots =
@@ -85,7 +88,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 return null;
             }
 
+            Validate(dto);
             ServiceModel model;
+            bool changed;
 
             lock (_sync)
             {
@@ -104,9 +109,20 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 }
 
                 EvaluatePrincipal(model, true);
+                model.UpdateUnreachable(dto.Unreachable);
+
+                // Only this instance has changed. Looking at all of them here would make each registration
+                // slower the more instances there are.
+                changed = model.Dirty;
+                model.Dirty = false;
             }
 
-            ContinueUpdate();
+            // Raised outside the lock so handlers cannot deadlock the registrations.
+            if (changed)
+            {
+                ServiceModelListChanged?.Invoke(this, EventArgs.Empty);
+            }
+
             return model;
         }
 
@@ -124,10 +140,8 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             if (string.IsNullOrEmpty(scope))
                 return new List<ServiceModel>(initial);
 
-            var lowerScope = scope.ToLower();
-
             return initial
-                .Where(n=> n.Scope!= null && n.Scope.ToLower().Contains(lowerScope))
+                .Where(n => n.Scope != null && n.Scope.IndexOf(scope, StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToList();
         }
 
@@ -136,6 +150,8 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         public void ForceRefresh()
         {
+            var removed = false;
+
             lock (_sync)
             {
                 foreach (ServiceModel item in ServiceDictionary.Values)
@@ -143,15 +159,21 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                     if (item.HealthState != EnumServiceHealth.Offline && item.TimeoutTime < DateTimeOffset.Now)
                     {
                         item.HealthState = EnumServiceHealth.Offline;
+                        DiscoveryMetrics.Expired(item.ServiceName);
                     }
 
                     // Evaluated after the time out: an offline service releases the principal token
                     // at once, so it is safe to remove it from the list.
                     EvaluatePrincipal(item, false);
+
+                    if (IsForgotten(item))
+                    {
+                        removed |= ServiceDictionary.TryRemove(item.Id, out _);
+                    }
                 }
             }
 
-            ContinueUpdate();
+            ContinueUpdate(removed);
         }
 
         #region IDisposable
@@ -176,17 +198,48 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         /// <param name="dto"></param>
         /// <returns></returns>
-        private string GiveId(ServiceDto dto)
+        internal static string GiveId(ServiceDto dto)
         {
-            // We consider unique a combination of name, host and port.
-            return $"({dto.ServiceName}-{dto.ServiceHost}-{dto.ServicePort})";
+            return GiveId(dto.ServiceName, dto.ServiceHost, dto.ServicePort);
+        }
+
+        /// <summary>
+        /// We consider unique a combination of name, host and port.
+        /// </summary>
+        internal static string GiveId(string name, string host, int port) => $"({name}-{host}-{port})";
+
+        /// <summary>
+        /// True when an instance has been offline for so long that it is not worth keeping it.
+        /// </summary>
+        private bool IsForgotten(ServiceModel model) =>
+            _options.RemoveOfflineAfterSeconds > 0 &&
+            model.HealthState == EnumServiceHealth.Offline &&
+            model.Enabled &&
+            model.LastRefreshTime < DateTimeOffset.Now - TimeSpan.FromSeconds(_options.RemoveOfflineAfterSeconds);
+
+        /// <summary>
+        /// Rejects registrations that make no sense or are abnormally big.
+        /// </summary>
+        private static void Validate(ServiceDto dto)
+        {
+            if (dto.ServiceName.Length > MaxTextLength || dto.ServiceHost.Length > MaxTextLength || dto.Scope.Length > MaxTextLength)
+                throw new ArgumentException($"The service name, host and scope can have up to {MaxTextLength} characters.");
+
+            if (dto.ServicePort < 0 || dto.ServicePort > 65535)
+                throw new ArgumentException("The service port must be between 0 and 65535.");
+
+            if (dto.Unreachable.Any(n => n.Reason.Length > MaxTextLength || n.ServiceName.Length > MaxTextLength || n.ServiceHost.Length > MaxTextLength))
+                throw new ArgumentException($"The texts of the unreachable instances can have up to {MaxTextLength} characters.");
+
+            if (dto.Metadata.Sum(n => (long)n.Key.Length + n.Value.Length) > MaxMetadataLength)
+                throw new ArgumentException($"The metadata can have up to {MaxMetadataLength} characters.");
         }
 
         /// <summary>
         /// Checks if it is anything dirty in the list.
         /// If there is any, then raise event and clear dirties.
         /// </summary>
-        private void ContinueUpdate()
+        private void ContinueUpdate(bool removed)
         {
             List<ServiceModel> dirty;
 
@@ -201,7 +254,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
 
             // Raised outside the lock so handlers cannot deadlock the registrations.
-            if (dirty.Any())
+            if (removed || dirty.Any())
             {
                 ServiceModelListChanged?.Invoke(this, EventArgs.Empty);
             }
@@ -214,6 +267,13 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <param name="model"></param>
         private void AddOrUpdateContinueExists(ServiceDto comingDto, ServiceModel model)
         {
+            // The principal belongs to a scope: changing it leaves the old one free for another instance.
+            if (model.Principal && model.Scope != comingDto.Scope)
+            {
+                _tokenPassingDictionary.TryRemove(model.TokenPassingGroupName, out _);
+                model.Principal = false;
+            }
+
             model.ServiceName = comingDto.ServiceName;
             model.Address = comingDto.ServiceHost;
             model.Port = comingDto.ServicePort;
@@ -236,6 +296,9 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <param name="id">Unique identifier of this service.</param>
         private ServiceModel AddOrUpdateContinueDoesNotExists(ServiceDto comingDto, string id)
         {
+            if (ServiceDictionary.Count >= _options.MaxInstances)
+                throw new InvalidOperationException($"The server already has the maximum of {_options.MaxInstances} instances.");
+
             var model = new ServiceModel
             {
                 Id = id,
@@ -251,7 +314,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
             model.UpdateMetadata(comingDto.Metadata);
 
-            ServiceDictionary.TryAdd(GiveId(comingDto), model);
+            ServiceDictionary.TryAdd(id, model);
             return model;
         }
         
@@ -294,38 +357,43 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 _tokenPassingDictionary.TryAdd(groupName, model.Id);
             }
 
-            string serviceName = (model.ServiceName ?? string.Empty).ToLower();
-            if (!_cachedValid.ContainsKey(serviceName))
-            {
-                _cachedValid.TryAdd(serviceName, new ConcurrentDictionary<string, ServiceModel>());
-            }
-
-            // check if cache contains current model
-            bool contains = _cachedValid[serviceName].ContainsKey(model.Id);
-
-            if (model.Enabled &&
-                model.HealthState == EnumServiceHealth.Healthy &&
-                !contains)
-            {
-                _cachedValid[serviceName].TryAdd(model.Id, model);
-                UpdateSnapshot(serviceName);
-            }
-            else if (contains && (!model.Enabled || model.HealthState != EnumServiceHealth.Healthy))
-            {
-                _cachedValid[serviceName].TryRemove(model.Id, out _);
-                UpdateSnapshot(serviceName);
-            }
+            UpdateSnapshot(model);
         }
 
         /// <summary>
-        /// Replaces the array of valid services of a service name. Called inside the lock.
+        /// Adds or removes an instance in the array of available ones of its service. Called inside the lock.
         /// </summary>
-        private void UpdateSnapshot(string serviceName)
+        private void UpdateSnapshot(ServiceModel model)
         {
-            _snapshots[serviceName] = _cachedValid[serviceName].Values
-                .OrderBy(n => n.Id, StringComparer.Ordinal)
-                .ToArray();
+            var serviceName = model.ServiceName ?? string.Empty;
+            var available = model.Enabled && model.HealthState == EnumServiceHealth.Healthy;
+
+            if (!_snapshots.TryGetValue(serviceName, out var current))
+                current = Array.Empty<ServiceModel>();
+
+            var index = Array.BinarySearch(current, model, ById);
+
+            if (available == index >= 0)
+                return;
+
+            var updated = new List<ServiceModel>(current);
+
+            if (available)
+                updated.Insert(~index, model);
+            else
+                updated.RemoveAt(index);
+
+            if (updated.Count == 0)
+                _snapshots.TryRemove(serviceName, out _);
+            else
+                _snapshots[serviceName] = updated.ToArray();
         }
+
+        /// <summary>
+        /// Order of the available instances.
+        /// </summary>
+        private static readonly IComparer<ServiceModel> ById =
+            Comparer<ServiceModel>.Create((a, b) => string.CompareOrdinal(a.Id, b.Id));
 
         #endregion
     }

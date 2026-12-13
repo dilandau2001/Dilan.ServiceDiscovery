@@ -1,3 +1,4 @@
+@inject SettingsAccess Access
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -10,7 +11,7 @@
     <HeadOutlet @rendermode="PageRenderMode" />
 </head>
 <body>
-    <Routes @rendermode="PageRenderMode" />
+    <Routes CanEdit="Access.CanEdit(HttpContext)" @rendermode="PageRenderMode" />
 
     <div id="blazor-error-ui">
         An error has occurred. This application may no longer respond until reloaded.

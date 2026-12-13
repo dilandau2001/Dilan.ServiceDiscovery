@@ -61,6 +61,25 @@ message ServiceDto
 
     // Flags the service as Principal.
     optional bool Principal = 7;
+
+    // Instances of other services this one cannot connect to, so the server can show it.
+    repeated UnreachableReport Unreachable = 8;
+}
+
+// An instance that a client cannot connect to.
+message UnreachableReport
+{
+    // Name of the service of the instance.
+    string ServiceName = 1;
+
+    // Host of the instance.
+    string ServiceHost = 2;
+
+    // Port of the instance.
+    int32 ServicePort = 3;
+
+    // Error of the client.
+    string Reason = 4;
 }
 
 // Response of the service request.
@@ -110,6 +129,12 @@ message FindServiceResponse
 
     // List of services that respond to the service name requested.
     repeated ServiceDto Services = 3;
+
+    // The server started a moment ago, so there may be services that have not registered again yet.
+    bool WarmingUp = 4;
+
+    // Set by the client, never by the server: the server does not answer and these are the last known instances.
+    bool FromCache = 5;
 }
 
 // Service to choose an instance of.
@@ -124,6 +149,9 @@ message GetServiceRequest
     // Affinity key for the consistent hash strategy, such as a user or session id.
     // If empty the address of the caller is used.
     string Key = 3;
+
+    // Identifiers of the instances this client cannot connect to, to receive another one if possible.
+    repeated string Excluded = 4;
 }
 
 // Chosen instance.
@@ -140,4 +168,13 @@ message GetServiceResponse
 
     // Strategy the server used.
     string Strategy = 4;
+
+    // The server started a moment ago, so there may be services that have not registered again yet.
+    bool WarmingUp = 5;
+
+    // Set by the client, never by the server: the server does not answer and this is one of the last known instances.
+    bool FromCache = 6;
+
+    // The client could not connect to this instance before, but there is no alternative.
+    bool AllUnreachable = 7;
 }

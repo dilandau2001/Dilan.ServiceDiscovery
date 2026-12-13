@@ -93,7 +93,7 @@ while (true)
 }
 
 await client.Stop();
-Console.WriteLine("Stopped. The server will mark this instance offline after its time out.");
+Console.WriteLine("Stopped. The server shows this instance as offline.");
 return 0;
 
 // Prints whether the client is registered and, if not, why.

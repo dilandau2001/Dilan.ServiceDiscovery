@@ -1,0 +1,174 @@
+@page "/manual/start"
+@* Public and static for the same reasons as the Manual page, see the comment there. *@
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@using Dilan.GrpcServiceDiscovery.BlazorServer.Components.Manual
+
+<PageTitle>How to start - Service Discovery</PageTitle>
+
+<div class="page-header">
+    <div>
+        <h1>How to start</h1>
+        <p>The code of the client for each case, and the settings it expects in this web.</p>
+    </div>
+</div>
+
+<ManualTabs Start="true" />
+
+<nav class="manual-index" aria-label="Use cases">
+    <a href="manual/start#prepare">1. Prepare</a>
+    <a href="manual/start#register">2. Register a service</a>
+    <a href="manual/start#call">3. Call it</a>
+    <a href="manual/start#web-application">ASP.NET Core</a>
+    <a href="manual/start#windows-service">.NET Framework</a>
+    <a href="manual/start#auto-discovery">No server address</a>
+    <a href="manual/start#production">Production</a>
+    <a href="manual/start#load">Share the load</a>
+    <a href="manual/start#sticky">Sticky sessions</a>
+    <a href="manual/start#active-passive">Active - passive</a>
+    <a href="manual/start#scopes">Environments</a>
+    <a href="manual/start#health">Health and data</a>
+</nav>
+
+<div class="use-cases">
+    <UseCase Id="prepare" Title="1. Prepare" Picture="register"
+             Command="dotnet add package Dilan.GrpcServiceDiscovery.Grpc">
+        <ChildContent>
+            <p>Add the library to your service. It works with .NET Framework 4.8 and with modern .NET. Use the version of this server or a newer one.</p>
+            <p>The samples need <code>using Dilan.GrpcServiceDiscovery.Grpc;</code>. They start without encryption, to see it work first. Then go to <a href="manual/start#production">Production</a>.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="gRPC port" Value="6000" />
+            <ExpectedSetting Name="Encrypt gRPC with TLS" Value="off, only for the first tests" />
+            <ExpectedSetting Name="Api key" Value="not required, only for the first tests" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="register" Title="2. Register a service" Sample="RegisterService"
+             Result="Orders in the Services page, with a Healthy badge. After pressing Enter it changes to Offline at once.">
+        <ChildContent>
+            <p>The service says its name and the port where it listens. The client registers again every few seconds, and reconnects by itself if the server stops.</p>
+            <p><code>ServiceAddress</code> is the address given to the callers. By default, the one of this machine. Set it yourself in containers or with several network cards.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Refresh time" Value="3 seconds" />
+            <ExpectedSetting Name="Time out" Value="10 seconds" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="call" Title="3. Call a service" Sample="CallService" Picture="call"
+             Result="The Picked column of the Services page grows in each instance.">
+        <ChildContent>
+            <p>The caller uses a client like the one of the previous step, with its own name. Create only one for the whole application.</p>
+            <p>Only connection errors are tried again. Any other error is yours, because the service may have attended the request.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Default strategy" Value="Round robin" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="web-application" Title="ASP.NET Core or a worker" Sample="WebApplicationHost"
+             Result="Orders, Healthy, while the application runs. Offline at once when it closes.">
+        <ChildContent>
+            <p>The client lives in the dependency container, so any class can receive <code>ServiceDiscoveryClient</code> in its constructor to call other services.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Encrypt gRPC with TLS" Value="the same as UseSecureConnection" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="windows-service" Title="A Windows service with .NET Framework" Sample="WindowsService"
+             Result="Orders, Healthy, when the Windows service starts.">
+        <ChildContent>
+            <p>The same library and the same code. Nothing from ASP.NET Core is needed. It also uses <code>System.ServiceProcess</code> and <code>System.Threading.Tasks</code>.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Encrypt gRPC with TLS" Value="the same as UseSecureConnection" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="auto-discovery" Title="Without writing the server address" Sample="AutoDiscovery" Picture="announce"
+             Result="The service appears a few seconds after starting, when it hears the announcement.">
+        <ChildContent>
+            <p>For services in the same local network as the server. It does not work through routers, nor with the server in Docker.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Announce this server" Value="on" />
+            <ExpectedSetting Name="Multicast group" Value="224.0.0.100" />
+            <ExpectedSetting Name="Multicast port" Value="5478, open for UDP in the firewall" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="production" Title="Production: encrypted and with a key" Sample="Production" Picture="tls"
+             Result="The service Healthy. With a wrong key it does not appear, and the log of the client says why.">
+        <ChildContent>
+            <p>Order: first the certificate, then TLS, restart the server, and last the key. Keep the key out of the source code.</p>
+            <p>If the certificate is self-signed, install it as trusted in the machines of the clients instead of accepting any certificate.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Certificate" Value="one with the name of the server" Where="settings/certificate" />
+            <ExpectedSetting Name="Encrypt gRPC with TLS" Value="on" />
+            <ExpectedSetting Name="Api key" Value="Generate a key, and copy it to the services" />
+            <ExpectedSetting Name="Web login" Value="a user and a password" Where="settings/web" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="load" Title="Share the load" Sample="ShareLoad"
+             Result="Weight, ActiveRequests and ResponseTimeMs in the metadata of each instance.">
+        <ChildContent>
+            <p>Choose the strategy in this web. The callers do not change.</p>
+            <ul>
+                <li><strong>Weighted round robin</strong>: machines of different power. Needs <code>Weight</code>.</li>
+                <li><strong>Least connections</strong>, <strong>Power of two choices</strong> and <strong>Least response time</strong>: requests of different duration. Need <code>TrackRequest</code>.</li>
+                <li><strong>Resource based</strong>: calculations. Needs <code>SystemInfoMetadataProvider</code>.</li>
+            </ul>
+            <p>See all of them in <a href="manual#balancing">Load balancing</a>.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Load balancing, per service" Value="Orders: the one you need" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="sticky" Title="The same user, always the same instance" Sample="StickySessions"
+             Result="For the same user, the same instance. It only changes if that one stops.">
+        <ChildContent>
+            <p>For services that keep sessions or caches in memory. Without a key, the address of the caller is used.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Load balancing, per service" Value="Carts: Consistent hash (sticky)" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="active-passive" Title="One working and the others waiting" Sample="ActivePassive"
+             Result="One instance with the Principal tag. If you stop it, another one takes the tag.">
+        <ChildContent>
+            <p>For work that only one instance can do at a time. The server names one principal for each service and scope, and another when it stops or is disabled.</p>
+            <p>If the principal loses the network, the server names another after the time out, so for that long two could believe they are active. Check often, and protect the data that cannot be written twice.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Load balancing, per service" Value="Billing: Principal (active - passive)" />
+            <ExpectedSetting Name="Time out" Value="short, the others wait this long to take over" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="scopes" Title="Separate environments" Sample="Scopes"
+             Result="The scope of each instance in the Services page.">
+        <ChildContent>
+            <p>One server for several environments, customers or places. A search with a scope finds the scopes that contain that text, so avoid names like <code>test</code> and <code>test2</code>.</p>
+            <p>It separates, it does not protect: any client with the key can search in any scope.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Nothing to change" Value="scopes are created by the clients" Where="services" />
+        </Settings>
+    </UseCase>
+
+    <UseCase Id="health" Title="Health and your own data" Sample="Health" Picture="health"
+             Result="The badge of the instance changes in the next registration. Your data, in its metadata.">
+        <ChildContent>
+            <p>An instance that is not healthy stays in the list, but nobody receives it until it is healthy again. To take one out by hand, switch off <strong>Enabled</strong> in the Services page.</p>
+        </ChildContent>
+        <Settings>
+            <ExpectedSetting Name="Enabled" Value="on" Where="services" />
+        </Settings>
+    </UseCase>
+</div>

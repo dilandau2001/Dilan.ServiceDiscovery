@@ -26,6 +26,12 @@ jobs:
     - name: Restore Dependencies
       run: dotnet restore Dilan.ServiceDiscovery.sln
 
+    # dotnet list does not fail by itself when there are vulnerable packages.
+    - name: Check Vulnerable Packages
+      run: |
+        dotnet list Dilan.ServiceDiscovery.sln package --vulnerable --include-transitive | tee vulnerable.txt
+        ! grep -q "has the following vulnerable packages" vulnerable.txt
+
     - name: Build
       run: dotnet build Dilan.ServiceDiscovery.sln --configuration Release --no-restore
 

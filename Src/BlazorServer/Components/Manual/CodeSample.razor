@@ -1,0 +1,52 @@
+@using System.Collections.Concurrent
+
+@* Code of a file of the Samples folder. *@
+<pre class="code" tabindex="0"><code>@Code</code></pre>
+
+@code {
+    private static readonly ConcurrentDictionary<string, string> Samples = new();
+
+    /// <summary>
+    /// Name of the file, without extension.
+    /// </summary>
+    [Parameter] public string? Name { get; set; }
+
+    /// <summary>
+    /// Text to show instead of a file, for commands.
+    /// </summary>
+    [Parameter] public string? Text { get; set; }
+
+    private string Code => Text ?? Samples.GetOrAdd(Name!, Read);
+
+    /// <summary>
+    /// Takes the regions called "sample", without their indentation.
+    /// </summary>
+    private static string Read(string name)
+    {
+        using var stream = typeof(CodeSample).Assembly.GetManifestResourceStream($"Samples.{name}.cs")
+                           ?? throw new InvalidOperationException($"There is no sample '{name}'.");
+        using var reader = new StreamReader(stream);
+        var regions = new List<string>();
+        List<string>? current = null;
+
+        while (reader.ReadLine() is { } line)
+        {
+            if (line.Trim() == "#region sample")
+            {
+                current = new List<string>();
+            }
+            else if (line.Trim() == "#endregion" && current is not null)
+            {
+                var indentation = current.Where(n => n.Trim().Length > 0).Min(n => n.Length - n.TrimStart().Length);
+                regions.Add(string.Join("\n", current.Select(n => n.Length > indentation ? n[indentation..] : string.Empty)));
+                current = null;
+            }
+            else
+            {
+                current?.Add(line);
+            }
+        }
+
+        return string.Join("\n\n", regions);
+    }
+}

@@ -7,7 +7,9 @@ using Microsoft.Extensions.Logging;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
+using System.Linq;
 using System.Net.Http;
 using System.Net.Security;
 using System.Runtime.InteropServices;
@@ -125,6 +127,52 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         private readonly object _loadSync = new object();
 
         /// <summary>
+        /// Publishes whether this client is connected.
+        /// </summary>
+        private readonly Meter _meter;
+
+        /// <summary>
+        /// Last instances found, used while the server does not answer.
+        /// </summary>
+        private readonly KnownServices _known = new KnownServices();
+
+        /// <summary>
+        /// Instances tested by one call to GetService.
+        /// </summary>
+        private const int MaxTests = 5;
+
+        /// <summary>
+        /// Instances this client cannot connect to.
+        /// </summary>
+        private readonly UnreachableInstances _problems = new UnreachableInstances();
+
+        /// <summary>
+        /// Only one registration at a time, and none after the farewell sent when stopping.
+        /// </summary>
+        private readonly SemaphoreSlim _registering = new SemaphoreSlim(1);
+
+        /// <summary>
+        /// True since Stop is called.
+        /// </summary>
+        private volatile bool _stopping;
+
+        /// <summary>
+        /// True since a call could not reach the server until a registration is answered. Searches do not wait
+        /// for the server meanwhile if they can be answered with the known instances.
+        /// </summary>
+        private volatile bool _unreachable;
+
+        /// <summary>
+        /// Avoids writing the same problem in the log on every retry.
+        /// </summary>
+        private bool _failing;
+
+        /// <summary>
+        /// Spreads the retries, so all the clients do not come back at the same moment after a server restart.
+        /// </summary>
+        private readonly Random _random = new Random(Guid.NewGuid().GetHashCode());
+
+        /// <summary>
         /// Possible client states
         /// </summary>
         public enum States
@@ -191,6 +239,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
             _multicastClient.DataReceived += MulticastClientOnDataReceived;
             _machine.TransitionExceptionThrown += MachineOnTransitionExceptionThrown;
+            _meter = DiscoveryMetrics.ObserveConnection(() => Options.ServiceName, () => State == States.Connected);
         }
 
 
@@ -295,6 +344,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 if (_machine.IsRunning)
                     return;
 
+                _stopping = false;
                 await _machine.Start();
 
                 if (_machine != null)
@@ -305,7 +355,8 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         }
 
         /// <summary>
-        /// Stops the client.
+        /// Stops the client and tells the server, so it stops handing out this instance at once
+        /// instead of waiting for the time out.
         /// </summary>
         public async Task Stop()
         {
@@ -314,10 +365,46 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 if (_machine== null || !_machine.IsRunning)
                     return;
 
+                _stopping = true;
+                _tempo.Stop();
+                await SayGoodbye();
                 await _machine.Fire(Events.DisconnectionRequested);
                 await _machine.Stop();
+
+                // When the client stops in the middle of a registration the machine does not attend the last event.
+                _tempo.Stop();
+                State = States.NotConnected;
+
+                // Nothing registers anymore to find out that the server is back, so each search has to try.
+                _unreachable = false;
             }
         }
+
+        /// <summary>
+        /// Registers this instance as offline, if it was registered.
+        /// </summary>
+        private async Task SayGoodbye()
+        {
+            // Waits for a registration in progress: it would arrive later and register the instance again.
+            if (State != States.Connected || !await _registering.WaitAsync(Timeout))
+                return;
+
+            try
+            {
+                var dto = CalculateServiceDto();
+                dto.HealthState = EnumServiceHealth.Offline;
+                await RegisterService(dto);
+            }
+            finally
+            {
+                _registering.Release();
+            }
+        }
+
+        /// <summary>
+        /// Time limit of each call.
+        /// </summary>
+        private TimeSpan Timeout => TimeSpan.FromSeconds(Math.Max(1, Options.RequestTimeoutSeconds));
 
         /// <summary>
         /// Actively registers the service.
@@ -325,7 +412,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <param name="dto">Registers the client into the server.</param>
         public async Task<RegisterServiceResponse> RegisterService(ServiceDto dto)
         {
-            using (Logger.BeginScope(nameof(RegisterService) + $"({dto})"))
+            using (Logger.BeginScope(Logger.IsEnabled(LogLevel.Debug) ? nameof(RegisterService) + $"({dto})" : nameof(RegisterService)))
             {
                 RegisterServiceResponse result;
 
@@ -333,14 +420,20 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
                 try
                 {
-                    result = await _client.RegisterServiceAsync(dto, CreateHeaders());
+                    result = await _client.RegisterServiceAsync(dto, CreateHeaders(), Deadline);
+                    _unreachable = false;
                 }
                 catch (Exception e)
                 {
                     if (e is RpcException rpc && rpc.StatusCode == StatusCode.Unauthenticated)
                     {
                         _rejectedByServer = true;
+                        _unreachable = false;
                         Logger.LogError("The discovery server rejected the api key.");
+                    }
+                    else
+                    {
+                        OnUnreachable(e);
                     }
 
                     result = new RegisterServiceResponse
@@ -349,13 +442,19 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                     };
                 }
 
-                Logger.LogDebug("Result is " + result);
+                DiscoveryMetrics.ClientSentRegistration(
+                    dto?.ServiceName,
+                    result.Ok ? DiscoveryMetrics.ResultOk :
+                    _rejectedByServer ? DiscoveryMetrics.ResultRejected : DiscoveryMetrics.ResultError);
+                LogResult(result);
                 return result;
             }
         }
 
         /// <summary>
-        /// Find all services that matches the service name and the scope.
+        /// Find all services that matches the service name and the scope. While the server does not answer, returns the
+        /// instances found before, with FromCache set (see <see cref="ClientConfigurationOptions.CacheMaxAgeSeconds"/>).
+        /// The instances set aside with <see cref="ReportFailure"/> go last.
         /// </summary>
         /// <param name="serviceName">Service name or tag.</param>
         /// <param name="scope">Scope of the request. If set it means that we are requesting all services from those belonging to a specific scope.</param>
@@ -363,29 +462,159 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         {
             using (Logger.BeginScope(nameof(FindService) + $"({serviceName}, {scope})"))
             {
-                FindServiceResponse result;
-                try
-                {
-                    result = await _client.FindServiceAsync(
-                        new FindServiceRequest { Name = serviceName ?? string.Empty, Scope = scope ?? string.Empty },
-                        CreateHeaders());
-                }
-                catch (Exception e)
-                {
-                    result = new FindServiceResponse
-                    {
-                        Error = e.Message
-                    };
-                }
+                var start = Stopwatch.GetTimestamp();
+                var result = await FindServiceCore(serviceName ?? string.Empty, scope ?? string.Empty);
 
-                Logger.LogDebug("Result is " + result);
+                DiscoveryMetrics.ClientLookedUp(
+                    nameof(FindService),
+                    result.FromCache ? DiscoveryMetrics.ResultCache :
+                    !result.Ok ? DiscoveryMetrics.ResultError :
+                    result.Services.Count > 0 ? DiscoveryMetrics.ResultOk : DiscoveryMetrics.ResultNoInstance,
+                    start);
+                PutUnreachableLast(result);
+                LogResult(result);
                 return result;
             }
         }
 
         /// <summary>
+        /// Sorts the instances so the ones that did not work are the last option.
+        /// </summary>
+        private void PutUnreachableLast(FindServiceResponse response)
+        {
+            if (!response.Services.Any(_problems.Contains))
+                return;
+
+            var sorted = response.Services.OrderBy(_problems.Contains).ToList();
+            response.Services.Clear();
+            response.Services.AddRange(sorted);
+        }
+
+        /// <summary>
+        /// Asks the server for the instances of a service, or takes the known ones if it does not answer.
+        /// </summary>
+        private async Task<FindServiceResponse> FindServiceCore(string name, string scope)
+        {
+            if (_unreachable && FindKnown(name, scope) is FindServiceResponse known)
+                return known;
+
+            try
+            {
+                var result = await _client.FindServiceAsync(
+                    new FindServiceRequest { Name = name, Scope = scope }, CreateHeaders(), Deadline);
+
+                if (result.Ok && CacheMaxAge > TimeSpan.Zero)
+                {
+                    _known.Store(name, scope, result.Services, result.WarmingUp);
+
+                    // After a restart the server does not know yet all the services.
+                    if (result.WarmingUp && result.Services.Count == 0)
+                        return FindKnown(name, scope) ?? result;
+                }
+
+                return result;
+            }
+            catch (Exception e)
+            {
+                return (IsServerDown(e) ? FindKnown(name, scope) : null) ?? new FindServiceResponse { Error = e.Message };
+            }
+        }
+
+        /// <summary>
+        /// Answer with the known instances, or null if there are none.
+        /// </summary>
+        private FindServiceResponse FindKnown(string name, string scope)
+        {
+            var services = _known.Find(name, scope, CacheMaxAge);
+
+            if (services == null)
+                return null;
+
+            var response = new FindServiceResponse { Ok = true, FromCache = true };
+            response.Services.AddRange(services);
+            return response;
+        }
+
+        /// <summary>
+        /// Chooses one of the known instances, or null if there are none.
+        /// </summary>
+        private GetServiceResponse GetKnown(string name, string scope, string key)
+        {
+            // The server uses the address of the caller when there is no key.
+            var affinity = string.IsNullOrEmpty(key) ? Options.ServiceAddress : key;
+            var service = _known.Select(name, scope, affinity, _problems.Of(name), CacheMaxAge, out var strategy, out var none);
+
+            return service == null
+                ? null
+                : new GetServiceResponse { Ok = true, FromCache = true, Service = service, Strategy = strategy, AllUnreachable = none };
+        }
+
+        /// <summary>
+        /// How old the known instances can be.
+        /// </summary>
+        private TimeSpan CacheMaxAge => TimeSpan.FromSeconds(Math.Max(0, Options.CacheMaxAgeSeconds));
+
+        /// <summary>
+        /// Moment when a call starting now must have ended.
+        /// </summary>
+        private DateTime Deadline => DateTime.UtcNow + Timeout;
+
+        /// <summary>
+        /// False when the server did answer, only that it refused the call. Takes note of the problem otherwise.
+        /// </summary>
+        private bool IsServerDown(Exception e)
+        {
+            if (e is RpcException rpc &&
+                (rpc.StatusCode == StatusCode.Unauthenticated ||
+                 rpc.StatusCode == StatusCode.PermissionDenied ||
+                 rpc.StatusCode == StatusCode.Unimplemented ||
+                 rpc.StatusCode == StatusCode.InvalidArgument ||
+                 rpc.StatusCode == StatusCode.ResourceExhausted))
+                return false;
+
+            OnUnreachable(e);
+            return true;
+        }
+
+        /// <summary>
+        /// Takes note that the server could not be reached.
+        /// </summary>
+        private void OnUnreachable(Exception e)
+        {
+            _unreachable = true;
+
+            // The connection may be dead without the system knowing it yet, so the next registration opens another.
+            if (e is RpcException rpc && rpc.StatusCode == StatusCode.DeadlineExceeded)
+                _channelAddress = null;
+        }
+
+        /// <summary>
+        /// Writes the answer in the log when debugging.
+        /// </summary>
+        private void LogResult(object result)
+        {
+            if (Logger.IsEnabled(LogLevel.Debug))
+            {
+                Logger.LogDebug("Result is " + result);
+            }
+        }
+
+        /// <summary>
+        /// Asks for the whole list behind GetService, without making the caller wait.
+        /// </summary>
+        private void RefreshKnown(string name, string scope, string strategy)
+        {
+            if (CacheMaxAge > TimeSpan.Zero && _known.NeedsRefresh(name, scope, strategy))
+            {
+                // It handles its own errors.
+                _ = FindServiceCore(name, scope);
+            }
+        }
+
+        /// <summary>
         /// Asks the server for one instance of a service, chosen by its load balancing strategy.
-        /// Call it before each request, or keep the instance for a short time.
+        /// Call it before each request, or keep the instance for a short time. While the server does not answer,
+        /// chooses among the instances found before, with FromCache set.
         /// </summary>
         /// <param name="serviceName">Service name.</param>
         /// <param name="scope">If set, only instances of this scope.</param>
@@ -394,17 +623,185 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns>Ok and the instance, or the error. Servers older than 1.1 answer with an error.</returns>
         public async Task<GetServiceResponse> GetService(string serviceName, string scope = "", string key = "")
         {
-            GetServiceResponse result;
+            var response = await GetServiceCore(serviceName, scope, key);
+
+            // Each failure sets an instance aside, so the next one is different.
+            for (var i = 1; Options.TestConnection && response.Ok && !response.AllUnreachable && !await Test(response.Service, false); i++)
+            {
+                if (i >= MaxTests)
+                {
+                    response.AllUnreachable = true;
+                    break;
+                }
+
+                response = await GetServiceCore(serviceName, scope, key);
+            }
+
+            return response;
+        }
+
+        /// <summary>
+        /// Tests the connection to an instance, and sets it aside if it does not work.
+        /// </summary>
+        /// <param name="service">The instance.</param>
+        /// <param name="always">True to test it even if it worked a short time ago.</param>
+        private async Task<bool> Test(ServiceDto service, bool always)
+        {
+            if (!always && _problems.IsTested(service))
+                return true;
+
+            var problem = await Reachability.Test(
+                service.ServiceHost, service.ServicePort, TimeSpan.FromMilliseconds(Math.Max(1, Options.TestConnectionTimeoutMs)));
+
+            if (problem != null)
+            {
+                ReportFailure(service, problem);
+                return false;
+            }
+
+            _problems.AddTested(service);
+            ReportSuccess(service);
+            return true;
+        }
+
+        /// <summary>
+        /// Tells that it was not possible to connect to an instance. This client stops receiving it for a while,
+        /// if there are others, and the server shows the problem. The other clients are not affected.
+        /// </summary>
+        /// <param name="service">Instance returned by GetService or FindService.</param>
+        /// <param name="reason">What happened, shown in the server.</param>
+        public void ReportFailure(ServiceDto service, string reason = "")
+        {
+            if (service == null)
+                throw new ArgumentNullException(nameof(service));
+
+            var time = _problems.Add(service, reason, TimeSpan.FromSeconds(Math.Max(1, Options.UnreachableSeconds)));
+
+            if (time == null)
+                return;
+
+            DiscoveryMetrics.SetAside(service);
+            Logger.LogWarning(
+                $"Cannot connect to {service.ServiceName} at {service.ServiceHost}:{service.ServicePort}, " +
+                $"it is set aside for {time.Value.TotalSeconds:0} s. {reason}");
+        }
+
+        /// <summary>
+        /// Tells that the connection to an instance works. Only needed after a <see cref="ReportFailure"/>, to
+        /// forget the problem.
+        /// </summary>
+        /// <param name="service">Instance returned by GetService or FindService.</param>
+        public void ReportSuccess(ServiceDto service)
+        {
+            if (service != null && _problems.Remove(service))
+                Logger.LogInformation($"Connected again to {service.ServiceName} at {service.ServiceHost}:{service.ServicePort}.");
+        }
+
+        /// <summary>
+        /// Calls a service: asks for an instance and, if it is not possible to connect to it, sets it aside and tries another.
+        /// Other errors are thrown without trying again, because the service may have attended the request.
+        /// </summary>
+        /// <param name="serviceName">Service name.</param>
+        /// <param name="call">The call to the instance it receives.</param>
+        /// <param name="scope">If set, only instances of this scope.</param>
+        /// <param name="key">Affinity key, see GetService.</param>
+        /// <param name="isConnectionFailure">Decides which exceptions mean that the request was not attended, so it can be
+        /// sent to another instance. By default, the connection errors of sockets, HttpClient and gRPC.</param>
+        /// <param name="cancellationToken">Stops trying. Pass it also to the call.</param>
+        /// <returns>The result of the call.</returns>
+        /// <exception cref="ServiceUnreachableException">There is no instance, or it was not possible to connect to any.</exception>
+        public async Task<T> CallService<T>(
+            string serviceName,
+            Func<ServiceDto, Task<T>> call,
+            string scope = "",
+            string key = "",
+            Func<Exception, bool> isConnectionFailure = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (call == null)
+                throw new ArgumentNullException(nameof(call));
+
+            isConnectionFailure = isConnectionFailure ?? Reachability.IsConnectionFailure;
+            var tried = new List<string>();
+            Exception last = null;
+
+            while (tried.Count < Math.Max(1, Options.MaxAttempts))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var found = await GetService(serviceName, scope, key);
+
+                if (!found.Ok)
+                    throw new ServiceUnreachableException(serviceName, found.Error, last);
+
+                var address = found.Service.ServiceHost + ":" + found.Service.ServicePort;
+
+                // There are no more.
+                if (tried.Contains(address))
+                    break;
+
+                tried.Add(address);
+
+                try
+                {
+                    var result = await call(found.Service);
+                    ReportSuccess(found.Service);
+                    return result;
+                }
+                catch (Exception e) when (!cancellationToken.IsCancellationRequested && isConnectionFailure(e))
+                {
+                    last = e;
+                    ReportFailure(found.Service, e.GetBaseException().Message);
+                }
+                catch (Exception e) when (!cancellationToken.IsCancellationRequested && Reachability.IsTimeout(e))
+                {
+                    // It may be a slow service that did receive the request, so it is not sent again. But if it is
+                    // not possible to connect, the next call must use another instance.
+                    await Test(found.Service, true);
+                    throw;
+                }
+            }
+
+            throw new ServiceUnreachableException(
+                serviceName,
+                $"It was not possible to connect to '{serviceName}'. Tried: {string.Join(", ", tried)}. " +
+                "Check the network and the firewalls between this machine and them.",
+                last);
+        }
+
+        /// <summary>
+        /// Asks the server for an instance, or chooses a known one if it does not answer.
+        /// </summary>
+        private async Task<GetServiceResponse> GetServiceCore(string serviceName, string scope, string key)
+        {
+            var start = Stopwatch.GetTimestamp();
+            var answered = true;
+            serviceName = serviceName ?? string.Empty;
+            scope = scope ?? string.Empty;
+            var result = _unreachable ? GetKnown(serviceName, scope, key) : null;
 
             try
             {
-                result = await _client.GetServiceAsync(
-                    new GetServiceRequest { Name = serviceName ?? string.Empty, Scope = scope ?? string.Empty, Key = key ?? string.Empty },
-                    CreateHeaders());
+                if (result == null)
+                {
+                    var request = new GetServiceRequest { Name = serviceName, Scope = scope, Key = key ?? string.Empty };
+                    request.Excluded.AddRange(_problems.Of(serviceName));
+                    result = await _client.GetServiceAsync(request, CreateHeaders(), Deadline);
+
+                    if (result.Ok)
+                    {
+                        RefreshKnown(serviceName, scope, result.Strategy);
+                        AvoidUnreachable(result, serviceName, scope, key);
+                    }
+                    else if (result.WarmingUp)
+                        result = GetKnown(serviceName, scope, key) ?? result;
+                    else
+                        _known.Forget(serviceName, scope);
+                }
             }
             catch (Exception e)
             {
-                result = new GetServiceResponse
+                answered = false;
+                result = (IsServerDown(e) ? GetKnown(serviceName, scope, key) : null) ?? new GetServiceResponse
                 {
                     Error = e is RpcException rpc && rpc.StatusCode == StatusCode.Unimplemented
                         ? "The discovery server does not support GetService, update it."
@@ -412,12 +809,37 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 };
             }
 
+            // The server answers without Ok when there is no instance.
+            DiscoveryMetrics.ClientLookedUp(
+                nameof(GetService),
+                result.FromCache ? DiscoveryMetrics.ResultCache :
+                result.Ok ? DiscoveryMetrics.ResultOk :
+                answered ? DiscoveryMetrics.ResultNoInstance : DiscoveryMetrics.ResultError,
+                start);
+
             if (Logger.IsEnabled(LogLevel.Debug))
             {
                 Logger.LogDebug("GetService result is " + result);
             }
 
             return result;
+        }
+
+        /// <summary>
+        /// Replaces an instance that is set aside. It happens with servers that do not know the list of excluded
+        /// instances yet, or when it failed while the server was answering.
+        /// </summary>
+        private void AvoidUnreachable(GetServiceResponse response, string name, string scope, string key)
+        {
+            if (response.AllUnreachable || !_problems.Contains(response.Service))
+                return;
+
+            var other = GetKnown(name, scope, key);
+
+            if (other == null || other.AllUnreachable)
+                response.AllUnreachable = true;
+            else
+                response.Service = other.Service;
         }
 
         /// <summary>
@@ -446,18 +868,14 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 Scope = Options.Scope ?? string.Empty
             };
             
-            dto.Metadata.Add(ExtraData);
+            AddMetadata(dto, () => ExtraData);
 
-            // Add data from metadata providers
-            if (_metadataProviders != null)
+            foreach (var metadataProvider in _metadataProviders ?? Enumerable.Empty<IMetadataProvider>())
             {
-                foreach (var metadataProvider in _metadataProviders)
-                {
-                    var data = metadataProvider.GetMetadata();
-                    dto.Metadata.Add(data);
-                }
+                AddMetadata(dto, metadataProvider.GetMetadata);
             }
 
+            dto.Unreachable.AddRange(_problems.Reports());
             dto.Metadata[LoadMetadataKeys.Weight] =
                 Math.Min(LoadMetadataKeys.MaxWeight, Math.Max(1, Options.Weight)).ToString(CultureInfo.InvariantCulture);
 
@@ -473,6 +891,24 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             }
             
             return dto;
+        }
+
+        /// <summary>
+        /// Adds extra information. A failure reading it must not prevent the service from registering.
+        /// </summary>
+        private void AddMetadata(ServiceDto dto, Func<Dictionary<string, string>> source)
+        {
+            try
+            {
+                foreach (var pair in source() ?? new Dictionary<string, string>())
+                {
+                    dto.Metadata[pair.Key] = pair.Value ?? string.Empty;
+                }
+            }
+            catch (Exception e)
+            {
+                Logger.LogError(e, "Some metadata could not be read: " + e.Message);
+            }
         }
 
         /// <summary>
@@ -579,6 +1015,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
             using (Logger.BeginScope(nameof(ConnectedOnEnter)))
             {
                 State = States.Connected;
+                DiscoveryMetrics.ClientGotConnected(Options.ServiceName);
 
                 // Reset timer.
                 _tempo.Stop();
@@ -639,7 +1076,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
 
             if (IsNetFramework)
             {
-                _channel = FrameworkChannelFactory.Create(host, port, Options.UseSecureConnection, Options.AllowInvalidCertificates);
+                _channel = FrameworkChannelFactory.Create(host, port, Options.UseSecureConnection, Options.AllowInvalidCertificates, Timeout);
                 _channelAddress = address;
                 _client = new DiscoveryService.DiscoveryServiceClient(_channel);
                 return;
@@ -727,23 +1164,34 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         {
             // while registering stop the timer.
             _tempo.Stop();
+            RegisterServiceResponse result;
+            await _registering.WaitAsync();
 
             try
             {
+                if (_stopping)
+                    return;
+
                 // Done on every attempt: creating the channel can fail while the server is not reachable.
                 CreateClient(_targetHost, _targetPort);
+                result = await RegisterService(CalculateServiceDto());
             }
             catch (Exception e)
             {
-                Logger.LogError(e, e.Message);
+                // Whatever happens it must try again later.
+                _unreachable = true;
+                result = new RegisterServiceResponse { Error = e.Message };
+            }
+            finally
+            {
+                _registering.Release();
             }
 
-            var dto = CalculateServiceDto();
-            var result = await RegisterService(dto);
+            LogChanges(result);
 
             if (result.Ok)
             {
-                _refreshTime = result.RefreshRateSeconds;                
+                _refreshTime = Math.Max(1, result.RefreshRateSeconds);
                 await _machine.Fire(Events.ConnectSuccessFull);
             }
             else
@@ -760,11 +1208,25 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
                 await _machine.Fire(Events.ConnectionFailed);
             }
 
-            _tempo.Interval = TimeSpan.FromSeconds(_refreshTime).TotalMilliseconds;
-            _tempo.Start();
+            _tempo.Interval = TimeSpan.FromSeconds(_refreshTime).TotalMilliseconds * (result.Ok ? 1 : 0.8 + _random.NextDouble() * 0.4);
+
+            if (!_stopping)
+                _tempo.Start();
         }
 
-        
+        /// <summary>
+        /// Writes in the log when the registration starts failing and when it works again.
+        /// </summary>
+        private void LogChanges(RegisterServiceResponse result)
+        {
+            if (!result.Ok && !_failing)
+                Logger.LogWarning($"Cannot register in {_targetHost}:{_targetPort}, it will keep trying. {result.Error}");
+            else if (result.Ok && _failing)
+                Logger.LogInformation($"Registered again in {_targetHost}:{_targetPort}.");
+
+            _failing = !result.Ok;
+        }
+
         /// <summary>
         /// Logs exceptions thrown by state machine actions.
         /// </summary>
@@ -800,11 +1262,13 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// </summary>
         public void Dispose()
         {
-            Stop().Wait();
+            // In another thread: waiting here would block for ever an application with a user interface thread.
+            Task.Run(Stop).Wait();
             _tempo.Elapsed -= TempoOnElapsed;
             _multicastClient.DataReceived -= MulticastClientOnDataReceived;
             _machine.TransitionExceptionThrown -= MachineOnTransitionExceptionThrown;
             _tempo?.Dispose();
+            _meter.Dispose();
             DisposeChannel();
         }
 

@@ -64,7 +64,7 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <value>
         ///   <c>true</c> if [use secure connection]; otherwise, <c>false</c>.
         /// </value>
-        /// <remarks>If security is enable you won't be able to communicate 2 full framework apps. 6-6 ok, and 6-4.8 ok, but 4.8-4.8 not ok.</remarks>
+        /// <remarks>If security is enabled you won't be able to communicate 2 full framework apps. 6-6 ok, and 6-4.8 ok, but 4.8-4.8 not ok.</remarks>
         public bool UseSecureConnection { get; set; } = false;
 
         /// <summary>
@@ -108,6 +108,30 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <remarks>Use it together with UseSecureConnection, otherwise it travels in clear text.</remarks>
         /// </summary>
         public string ApiKey { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Also accepted as ApiKey. To change the key without stopping the clients: put the old key here and the new one
+        /// in ApiKey, update the clients, and then remove this one.
+        /// </summary>
+        public string PreviousApiKey { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Keys of specific services, by service name. Only a client with that key can register that service, so a
+        /// client with the shared ApiKey cannot impersonate it. These keys can also search services.
+        /// </summary>
+        public Dictionary<string, string> ServiceApiKeys { get; set; } = new Dictionary<string, string>();
+
+        /// <summary>
+        /// Seconds without news after which an offline instance is removed from the list, 0 to keep it forever.
+        /// Disabled instances are always kept, otherwise they would be enabled when they come back.
+        /// </summary>
+        public int RemoveOfflineAfterSeconds { get; set; } = 3600;
+
+        /// <summary>
+        /// Maximum number of registered instances. New ones are rejected above it, so a faulty or malicious client
+        /// cannot use all the memory.
+        /// </summary>
+        public int MaxInstances { get; set; } = 10000;
 
         /// <summary>
         /// How GetService chooses an instance when a service has no strategy of its own.

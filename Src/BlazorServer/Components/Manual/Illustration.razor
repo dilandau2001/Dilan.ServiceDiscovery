@@ -1,0 +1,311 @@
+@using Dilan.GrpcServiceDiscovery.Grpc
+
+@* The picture of one option, shared by the manual and the settings. The colors follow the light and dark themes. *@
+<svg class="picture" viewBox="0 0 320 150" role="img" aria-label="@Alt">
+    @if (Strategy is { } strategy)
+    {
+        <StrategyPicture Strategy="strategy" />
+    }
+    @switch (Name)
+    {
+        case "register":
+            <Box X="6" Y="20" Text="Orders A" Kind="ok" />
+            <Box X="6" Y="92" Text="Orders B" Kind="ok" />
+            <Box X="220" Y="56" W="94" Text="Discovery" Note="server" Kind="accent" />
+            <Arrow X1="90" Y1="39" X2="220" Y2="70" Kind="ok" />
+            <Label X="165" Y="38" Text="I am at 10.0.0.1" Kind="ok" />
+            <Arrow X1="90" Y1="111" X2="220" Y2="82" Kind="ok" />
+            <Label X="165" Y="118" Text="I am at 10.0.0.2" Kind="ok" />
+            break;
+        case "ask":
+            <Box X="6" Y="56" Text="Caller" Kind="accent" />
+            <Box X="220" Y="56" W="94" Text="Discovery" Note="server" Kind="accent" />
+            <Arrow X1="90" Y1="66" X2="220" Y2="66" Text="Where is Orders?" />
+            <Arrow X1="220" Y1="86" X2="90" Y2="86" Kind="ok" />
+            <Label X="155" Y="104" Text="At 10.0.0.1" Kind="ok" />
+            break;
+        case "call":
+            <Box X="6" Y="90" Text="Caller" Kind="accent" />
+            <Box X="230" Y="90" Text="Orders A" Kind="ok" />
+            <Box X="113" Y="12" W="94" Text="Discovery" Note="not involved" Kind="off" />
+            <Arrow X1="90" Y1="109" X2="230" Y2="109" Kind="ok" Width="3" Text="Direct call" />
+            break;
+        case "enabled":
+            <Box X="6" Y="56" W="94" Text="Discovery" Note="server" Kind="accent" />
+            <Arrow X1="100" Y1="68" X2="196" Y2="36" Kind="ok" />
+            <Arrow X1="100" Y1="82" X2="196" Y2="114" Kind="off" Dashed="true" Blocked="true" />
+            <Box X="196" Y="14" Text="Orders A" Kind="ok" />
+            <Box X="196" Y="98" Text="Orders B" Note="running" Kind="off" />
+            <rect x="288" y="25" width="28" height="16" rx="8" class="pic-fill ok" />
+            <circle cx="308" cy="33" r="5.5" class="pic-knob" />
+            <rect x="288" y="109" width="28" height="16" rx="8" class="pic-fill off" />
+            <circle cx="296" cy="117" r="5.5" class="pic-knob" />
+            break;
+        case "clear":
+            <Box X="6" Y="6" W="110" H="30" Text="Orders A" Kind="ok" />
+            <Box X="6" Y="44" W="110" H="30" Text="Orders B offline" Kind="off" />
+            <Box X="6" Y="82" W="110" H="30" Text="Mail offline" Kind="off" />
+            <Box X="6" Y="120" W="110" H="26" Text="Stock" Kind="ok" />
+            <Arrow X1="124" Y1="75" X2="196" Y2="75" Width="3" Text="Clear" />
+            <Box X="204" Y="38" W="110" H="30" Text="Orders A" Kind="ok" />
+            <Box X="204" Y="82" W="110" H="30" Text="Stock" Kind="ok" />
+            break;
+        case "health":
+            <Box X="6" Y="14" W="146" H="54" Text="Starting" Note="not ready yet" Kind="warn" />
+            <Box X="168" Y="14" W="146" H="54" Text="Healthy" Note="it is handed out" Kind="ok" />
+            <Box X="6" Y="82" W="146" H="54" Text="Unhealthy" Note="alive, with problems" Kind="bad" />
+            <Box X="168" Y="82" W="146" H="54" Text="Offline" Note="no news from it" Kind="off" />
+            break;
+        case "problems":
+            <Box X="6" Y="84" Text="Web" Kind="accent" />
+            <Box X="230" Y="48" Text="Orders A" Kind="ok" />
+            <Box X="230" Y="106" Text="Orders B" />
+            <rect x="172" y="96" width="10" height="50" rx="2" class="pic-fill bad" />
+            <Arrow X1="90" Y1="98" X2="230" Y2="70" Kind="ok" />
+            <Arrow X1="90" Y1="110" X2="172" Y2="122" Kind="bad" Blocked="true" />
+            <Label X="177" Y="92" Text="firewall" Kind="bad" />
+            <Box X="90" Y="4" W="94" H="34" Text="Discovery" Kind="accent" />
+            <Arrow X1="48" Y1="84" X2="100" Y2="38" Kind="bad" Dashed="true" />
+            <Label X="64" Y="58" Anchor="end" Text="B fails" Kind="bad" />
+            break;
+        case "api-key":
+            <Box X="6" Y="16" Text="Orders" Note="with the key" Kind="ok" />
+            <Box X="6" Y="96" Text="Stranger" Note="no key" Kind="bad" />
+            <Box X="220" Y="56" W="94" Text="Discovery" Note="needs the key" Kind="accent" />
+            <Arrow X1="90" Y1="35" X2="220" Y2="68" Kind="ok" Text="key" />
+            <Arrow X1="90" Y1="115" X2="218" Y2="84" Kind="bad" Blocked="true" />
+            break;
+        case "no-api-key":
+            <Box X="6" Y="16" Text="Orders" Kind="ok" />
+            <Box X="6" Y="96" Text="Stranger" Kind="warn" />
+            <Box X="220" Y="56" W="94" Text="Discovery" Note="open" Kind="accent" />
+            <Arrow X1="90" Y1="35" X2="220" Y2="68" Kind="ok" />
+            <Arrow X1="90" Y1="115" X2="220" Y2="84" Kind="warn" />
+            break;
+        case "login":
+            <Box X="6" Y="16" Text="You" Note="user, password" Kind="ok" />
+            <Box X="6" Y="96" Text="Visitor" Kind="bad" />
+            <Box X="206" Y="16" W="108" Text="Web" Note="see and change" Kind="accent" />
+            <Box X="206" Y="96" W="108" Text="Login, manual" Note="nothing else" Kind="off" />
+            <Arrow X1="90" Y1="35" X2="206" Y2="35" Kind="ok" />
+            <Arrow X1="90" Y1="115" X2="206" Y2="115" Kind="off" />
+            break;
+        case "unlock":
+            <Box X="6" Y="16" W="98" Text="Server machine" Kind="ok" />
+            <Box X="6" Y="96" W="98" Text="Another one" Kind="accent" />
+            <Box X="230" Y="56" Text="Settings" Kind="accent" />
+            <Arrow X1="104" Y1="35" X2="230" Y2="68" Kind="ok" Text="allowed" />
+            <Arrow X1="104" Y1="115" X2="230" Y2="84" Kind="warn" />
+            <Label X="178" Y="122" Text="code of the log" Kind="warn" />
+            break;
+        case "refresh":
+            <path d="M16 84H304" class="pic-line" stroke-width="2" />
+            @for (var i = 0; i < 5; i++)
+            {
+                <circle cx="@(28 + i * 66)" cy="84" r="7" class="pic-fill ok" />
+                <Label X="@(28 + i * 66)" Y="108" Text="@($"{i * 3} s")" />
+            }
+            <Label X="61" Y="66" Text="3 s" Kind="accent" />
+            <path d="M32 72H90M32 68v8M90 68v8" class="pic-line accent" stroke-width="1.5" />
+            <Label X="160" Y="30" Text="I am alive, and these are my data" Kind="ok" />
+            break;
+        case "time-out":
+            <path d="M16 84H210" class="pic-line ok" stroke-width="3" />
+            <path d="M210 84H304" class="pic-line off dashed" stroke-width="3" />
+            <circle cx="28" cy="84" r="7" class="pic-fill ok" />
+            <circle cx="70" cy="84" r="7" class="pic-fill ok" />
+            <Label X="70" Y="108" Text="last news" />
+            <path d="M70 60H210M70 55v10M210 55v10" class="pic-line accent" stroke-width="1.5" />
+            <Label X="140" Y="50" Text="10 s without news" Kind="accent" />
+            <circle cx="210" cy="84" r="7" class="pic-fill bad" />
+            <Label X="250" Y="108" Text="offline" Kind="bad" />
+            break;
+        case "remove-offline":
+            <path d="M16 84H60" class="pic-line ok" stroke-width="3" />
+            <path d="M60 84H240" class="pic-line off dashed" stroke-width="3" />
+            <circle cx="28" cy="84" r="7" class="pic-fill ok" />
+            <Label X="30" Y="108" Text="last news" />
+            <Label X="150" Y="108" Text="offline, in the list" Kind="off" />
+            <path d="M28 60H240M28 55v10M240 55v10" class="pic-line accent" stroke-width="1.5" />
+            <Label X="134" Y="50" Text="1 hour" Kind="accent" />
+            <path d="M233 77l14 14m0 -14l-14 14" class="pic-line bad" stroke-width="3" />
+            <Label X="272" Y="108" Text="removed" Kind="bad" />
+            break;
+        case "announce":
+            <Box X="6" Y="56" W="94" Text="Discovery" Note="I am here!" Kind="accent" />
+            <path d="M112 58q12 17 0 34M126 48q20 27 0 54M140 38q28 37 0 74" class="pic-line accent" stroke-width="2" />
+            <Arrow X1="168" Y1="64" X2="226" Y2="30" Kind="ok" Dashed="true" />
+            <Arrow X1="168" Y1="75" X2="226" Y2="75" Kind="ok" Dashed="true" />
+            <Arrow X1="168" Y1="86" X2="226" Y2="120" Kind="ok" Dashed="true" />
+            <Box X="226" Y="8" Text="Orders" Kind="ok" />
+            <Box X="226" Y="56" Text="Stock" Kind="ok" />
+            <Box X="226" Y="104" Text="Mail" Kind="ok" />
+            break;
+        case "multicast-group":
+            <Box X="4" Y="56" W="94" Text="Discovery" Note="224.0.0.100" Kind="accent" />
+            <Box X="216" Y="16" W="100" Text="Orders" Note="224.0.0.100" Kind="ok" />
+            <Box X="216" Y="96" W="100" Text="Stock" Note="239.1.1.1" Kind="off" />
+            <Arrow X1="98" Y1="68" X2="216" Y2="36" Kind="ok" Text="heard" />
+            <Arrow X1="98" Y1="84" X2="214" Y2="114" Kind="off" Dashed="true" Blocked="true" />
+            break;
+        case "multicast-port":
+            <Box X="4" Y="56" W="94" Text="Discovery" Note="sends to 5478" Kind="accent" />
+            <Box X="216" Y="16" W="100" Text="Orders" Note="listens on 5478" Kind="ok" />
+            <Box X="216" Y="96" W="100" Text="Stock" Note="listens on 6000" Kind="off" />
+            <Arrow X1="98" Y1="68" X2="216" Y2="36" Kind="ok" Text="UDP 5478" />
+            <Arrow X1="98" Y1="84" X2="214" Y2="114" Kind="off" Dashed="true" Blocked="true" />
+            break;
+        case "multicast-every":
+            <path d="M16 70H304" class="pic-line" stroke-width="2" />
+            @for (var i = 0; i < 4; i++)
+            {
+                <circle cx="@(34 + i * 84)" cy="70" r="7" class="pic-fill accent" />
+                <Label X="@(34 + i * 84)" Y="52" Text="@($"{i * 5} s")" />
+            }
+            <Label X="150" Y="26" Text="I am here!" Kind="accent" />
+            <circle cx="148" cy="70" r="5" class="pic-fill warn" />
+            <Label X="148" Y="124" Text="a service starts" Kind="warn" />
+            <path d="M148 80V110" class="pic-line warn" stroke-width="1.5" />
+            <path d="M148 92H202V82" class="pic-line ok" stroke-width="1.5" />
+            <Label X="232" Y="96" Text="finds it" Kind="ok" />
+            break;
+        case "per-service":
+            <Box X="6" Y="56" W="94" Text="Discovery" Kind="accent" />
+            <Box X="196" Y="16" W="118" Text="Orders" Note="default: in turn" Kind="ok" />
+            <Box X="196" Y="96" W="118" Text="Stock" Note="own: principal" Kind="warn" />
+            <Arrow X1="100" Y1="68" X2="196" Y2="36" Kind="ok" />
+            <Arrow X1="100" Y1="82" X2="196" Y2="114" Kind="warn" />
+            break;
+        case "grpc-port":
+            <Box X="6" Y="16" Text="Orders" Kind="ok" />
+            <Box X="6" Y="96" Text="Browser" Kind="off" />
+            <Box X="214" Y="10" W="100" H="130" Text="Server" Kind="accent" />
+            <Arrow X1="90" Y1="35" X2="214" Y2="35" Kind="ok" Width="3" Text="6000" />
+            <Arrow X1="90" Y1="115" X2="214" Y2="115" Kind="off" Text="web ports" />
+            break;
+        case "https-port":
+            <Box X="6" Y="56" Text="Browser" Kind="accent" />
+            <Box X="230" Y="56" Text="Web" Kind="accent" />
+            <Arrow X1="90" Y1="75" X2="230" Y2="75" Kind="ok" Width="3" Text="https 5295" />
+            <rect x="150" y="97" width="20" height="16" rx="3" class="pic-fill ok" />
+            <path d="M154 97v-5a6 6 0 0 1 12 0v5" class="pic-line ok" stroke-width="2.4" />
+            <Label X="160" Y="130" Text="nobody can read it" Kind="ok" />
+            break;
+        case "http-port":
+            <Box X="6" Y="56" Text="Browser" Kind="accent" />
+            <Box X="206" Y="14" W="108" Text="http 5294" Kind="warn" />
+            <Box X="206" Y="98" W="108" Text="https 5295" Kind="ok" />
+            <Arrow X1="90" Y1="68" X2="206" Y2="36" Kind="warn" Text="1" />
+            <Arrow X1="260" Y1="52" X2="260" Y2="98" Kind="warn" Dashed="true" />
+            <Label X="254" Y="79" Anchor="end" Text="go there" Kind="warn" />
+            <Arrow X1="90" Y1="82" X2="206" Y2="114" Kind="ok" />
+            <Label X="140" Y="114" Text="2" Kind="ok" />
+            break;
+        case "tls":
+            <Label X="160" Y="14" Text="with TLS" Kind="ok" />
+            <Box X="6" Y="20" H="32" Text="Orders" Kind="ok" />
+            <Arrow X1="90" Y1="36" X2="230" Y2="36" Kind="ok" Width="3" Text="x8#kQ!2" />
+            <Box X="230" Y="20" H="32" Text="Server" Kind="accent" />
+            <Label X="160" Y="88" Text="without TLS" Kind="bad" />
+            <Box X="6" Y="96" H="32" Text="Orders" Kind="bad" />
+            <Arrow X1="90" Y1="112" X2="230" Y2="112" Kind="bad" />
+            <Label X="160" Y="128" Text="key = 1234" Kind="bad" />
+            <Box X="230" Y="96" H="32" Text="Server" Kind="accent" />
+            break;
+        case "certificate-store":
+            <Box X="6" Y="16" W="130" H="118" Text="" />
+            <Label X="71" Y="34" Text="Windows store" />
+            <Box X="18" Y="44" W="106" H="24" Text="other" Kind="off" />
+            <Box X="18" Y="74" W="106" H="24" Text="my-server" Kind="ok" />
+            <Box X="18" Y="104" W="106" H="24" Text="another" Kind="off" />
+            <Box X="230" Y="67" Text="Server" Kind="accent" />
+            <Arrow X1="124" Y1="86" X2="230" Y2="86" Kind="ok" Text="reads" />
+            break;
+        case "certificate-name":
+            <Box X="6" Y="56" W="104" Text="my-server" Note="what you write" Kind="accent" />
+            <Arrow X1="110" Y1="75" X2="196" Y2="75" Kind="ok" Text="matches" />
+            <Box X="196" Y="10" W="118" Text="other" Note="3F A1 ..." Kind="off" />
+            <Box X="196" Y="56" W="118" Text="my-server" Note="9C 07 ..." Kind="ok" />
+            <Box X="196" Y="102" W="118" Text="another" Note="D2 5B ..." Kind="off" />
+            break;
+        case "certificate-file":
+            <path d="M34 26h46l22 22v76H34z" class="pic-box ok" />
+            <path d="M80 26v22h22" class="pic-line ok" stroke-width="1.5" />
+            <Label X="68" Y="84" Text=".pfx" Kind="ok" />
+            <Box X="230" Y="56" Text="Server" Kind="accent" />
+            <Arrow X1="106" Y1="75" X2="230" Y2="75" Kind="ok" Text="reads" />
+            break;
+        case "pfx-path":
+            <Box X="6" Y="16" W="132" Text="server.pfx" Note="relative" Kind="ok" />
+            <Box X="6" Y="96" W="132" Text="C:\certs\server.pfx" Note="full" Kind="accent" />
+            <Box X="200" Y="16" W="114" Text="Application" Note="its folder" Kind="ok" />
+            <Box X="200" Y="96" W="114" Text="C:\certs" Note="any folder" Kind="accent" />
+            <Arrow X1="138" Y1="35" X2="200" Y2="35" Kind="ok" />
+            <Arrow X1="138" Y1="115" X2="200" Y2="115" Kind="accent" />
+            break;
+        case "pfx-password":
+            <Box X="6" Y="56" W="80" Text="••••••" Note="password" Kind="accent" />
+            <Arrow X1="86" Y1="75" X2="126" Y2="75" />
+            <path d="M130 36h40l20 20v62h-60z" class="pic-box ok" />
+            <Label X="160" Y="94" Text=".pfx" Kind="ok" />
+            <Arrow X1="192" Y1="75" X2="230" Y2="75" Kind="ok" />
+            <Box X="230" Y="56" W="86" Text="Private key" Kind="ok" />
+            break;
+        case "restore":
+            <Box X="6" Y="16" W="118" Text="Saved in the web" Note="port 7000" Kind="off" />
+            <Box X="6" Y="96" W="118" Text="appsettings.json" Note="port 6000" Kind="ok" />
+            <Box X="214" Y="56" W="100" Text="Server" Note="port 6000" Kind="accent" />
+            <Arrow X1="124" Y1="35" X2="212" Y2="66" Kind="off" Dashed="true" Blocked="true" />
+            <Arrow X1="124" Y1="115" X2="214" Y2="84" Kind="ok" />
+            break;
+    }
+</svg>
+
+@code {
+    /// <summary>
+    /// Name of the picture. Not used when there is a strategy.
+    /// </summary>
+    [Parameter] public string? Name { get; set; }
+
+    /// <summary>
+    /// Draws a load balancing strategy.
+    /// </summary>
+    [Parameter] public LoadBalancingStrategy? Strategy { get; set; }
+
+    /// <summary>
+    /// Description for screen readers. An unknown name is a mistake in a page.
+    /// </summary>
+    private string Alt => Strategy is { } strategy ? $"Example of calls shared with {StrategyTexts.Title(strategy)}" : Name switch
+    {
+        "register" => "Two instances of Orders register in the discovery server",
+        "ask" => "A caller asks the discovery server for Orders and receives an address",
+        "call" => "The caller calls Orders directly, not through the discovery server",
+        "enabled" => "Orders B is switched off and the server only hands out Orders A",
+        "clear" => "The offline instances disappear from the list and the healthy ones stay",
+        "health" => "The four states of an instance: starting, healthy, unhealthy and offline",
+        "problems" => "A firewall stops Web from reaching Orders B, so it uses Orders A and tells the server",
+        "api-key" => "A service with the key registers, and another without it is rejected",
+        "no-api-key" => "Without an api key any machine can register",
+        "login" => "A person with user and password sees the web, and another without them only the login page",
+        "unlock" => "Without login, changes are allowed from the server machine or with the code of the log",
+        "refresh" => "A service registers every three seconds",
+        "time-out" => "Ten seconds after the last registration the instance becomes offline",
+        "remove-offline" => "One hour after the last registration an offline instance is removed from the list",
+        "announce" => "The server announces itself to all the services of the network",
+        "multicast-group" => "Only the services that listen to the same group receive the announcement",
+        "multicast-port" => "The announcement enters through the same port in the server and the service",
+        "multicast-every" => "The server announces itself every five seconds, and a service that starts in between waits for the next one",
+        "per-service" => "Orders uses the default strategy and Stock has its own",
+        "grpc-port" => "Services connect to port 6000 and browsers to another one",
+        "https-port" => "The browser opens the web encrypted by port 5295",
+        "http-port" => "Port 5294 sends the browser to the https port",
+        "tls" => "With TLS a spy on the network sees nothing, and without it the spy reads the data and the key",
+        "certificate-store" => "The server takes the certificate from the Windows certificate store",
+        "certificate-name" => "The name selects one certificate among the ones of the store",
+        "certificate-file" => "The server reads the certificate from a pfx file",
+        "pfx-path" => "A relative path starts at the application folder and a full path can be anywhere in the server",
+        "pfx-password" => "The password opens the pfx file to take the private key",
+        "restore" => "The values saved from the web are discarded and the ones of the configuration files are used again",
+        _ => throw new InvalidOperationException($"There is no picture '{Name}'.")
+    };
+}

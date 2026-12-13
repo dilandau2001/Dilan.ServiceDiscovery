@@ -15,6 +15,16 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Components
         private Timer? _clock;
 
         /// <summary>
+        /// Minimum time between two renders.
+        /// </summary>
+        private static readonly TimeSpan RenderInterval = TimeSpan.FromMilliseconds(500);
+
+        /// <summary>
+        /// 1 while a render is waiting.
+        /// </summary>
+        private int _renderPending;
+
+        /// <summary>
         /// Registry of services.
         /// </summary>
         [Inject]
@@ -71,12 +81,21 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Components
         }
 
         /// <summary>
-        /// Raised from server threads: redraw inside the circuit context.
+        /// Raised from server threads on every registration, which can be thousands per second: the changes that
+        /// arrive together are drawn together.
         /// </summary>
-        private void OnServiceModelListChanged(object? sender, EventArgs e) => Refresh();
+        private async void OnServiceModelListChanged(object? sender, EventArgs e)
+        {
+            if (Interlocked.Exchange(ref _renderPending, 1) == 1)
+                return;
+
+            await Task.Delay(RenderInterval);
+            Volatile.Write(ref _renderPending, 0);
+            Refresh();
+        }
 
         /// <summary>
-        /// Requests a new render.
+        /// Requests a new render inside the circuit context.
         /// </summary>
         private void Refresh() => _ = InvokeAsync(StateHasChanged);
     }

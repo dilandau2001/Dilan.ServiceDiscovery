@@ -1,0 +1,35 @@
+@using Dilan.GrpcServiceDiscovery.Grpc
+
+@* One option of the manual: its picture, name, initial value and explanation. *@
+<article class="card option">
+    <Illustration Name="@Name" Strategy="Strategy" />
+    <div class="option-text">
+        <h3>@Title</h3>
+        @if (Initial is not null)
+        {
+            <p class="option-initial">Initial value: <code>@Initial</code></p>
+        }
+        @ChildContent
+    </div>
+</article>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Name of the picture.
+    /// </summary>
+    [Parameter] public string? Name { get; set; }
+
+    /// <summary>
+    /// Load balancing strategy to draw, instead of a picture by name.
+    /// </summary>
+    [Parameter] public LoadBalancingStrategy? Strategy { get; set; }
+
+    /// <summary>
+    /// Value that comes in the configuration files. Never the current one: this page is public.
+    /// </summary>
+    [Parameter] public string? Initial { get; set; }
+
+    [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+}

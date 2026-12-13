@@ -69,6 +69,7 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
                 _running.ApiKey = saved.ApiKey ?? string.Empty;
                 _running.RefreshTimeInSeconds = saved.RefreshTimeInSeconds;
                 _running.TimeOutInSeconds = saved.TimeOutInSeconds;
+                _running.RemoveOfflineAfterSeconds = saved.RemoveOfflineAfterSeconds;
 
                 // A new dictionary replaces the old one: GetService may be reading it right now.
                 _running.LoadBalancingStrategy = saved.LoadBalancingStrategy;

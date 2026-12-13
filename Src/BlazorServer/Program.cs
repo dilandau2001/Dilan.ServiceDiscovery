@@ -1,3 +1,4 @@
+using System.Reflection;
 using Dilan.GrpcServiceDiscovery.BlazorServer.Components;
 using Dilan.GrpcServiceDiscovery.BlazorServer.Data;
 using Dilan.GrpcServiceDiscovery.Grpc;
@@ -48,9 +49,11 @@ builder.Logging.AddConsole();
 // Add services to the container.
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 builder.AddWebAuthentication(authentication);
+builder.AddWebMetrics();
+builder.AddWebSecurity();
 
 // The discovery gRPC service is hosted by ASP.NET Core. The same instance keeps the state shown in the web.
-builder.Services.AddGrpc();
+builder.Services.AddGrpc(grpc => grpc.MaxReceiveMessageSize = 256 * 1024);
 builder.Services.AddSingleton<ServiceDiscoveryServer>();
 builder.Services.AddSingleton(options);
 builder.Services.AddSingleton<IServerManagerLogic, ServerManagerLogic>();
@@ -108,12 +111,31 @@ if (startupProblem != null)
         "The network settings saved from the web have been ignored: {Problem} File: {File}", startupProblem, store.FilePath);
 }
 
+// Read from ASP.NET Core itself: its version can differ from the version of the .NET runtime.
+var runtimeProblem = RuntimeSecurity.FindProblem(
+    typeof(WebApplication).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
+if (runtimeProblem != null)
+{
+    app.Logger.LogWarning("{Problem}", runtimeProblem);
+}
+
 // Announce the server for auto discovery. Kestrel hosts the service, so Start() is not called.
 app.Services.GetRequiredService<ServiceDiscoveryServer>().StartAutoDiscovery();
 
 if (!string.IsNullOrEmpty(options.ApiKey) && !options.UseSecureConnection)
 {
     app.Logger.LogWarning("ApiKey is configured without UseSecureConnection: the key travels in clear text.");
+}
+
+if (string.IsNullOrEmpty(options.ApiKey))
+{
+    app.Logger.LogWarning("There is no ApiKey: any machine that reaches port {Port} can register and find services.", options.Port);
+}
+
+if (!authentication.Enabled)
+{
+    app.Logger.LogWarning("There is no web login: anyone who reaches the web can see the services. Changes are only allowed from this machine.");
 }
 
 if (authentication.Enabled && httpsPort <= 0)
@@ -146,15 +168,18 @@ app.Use((context, next) =>
     return Task.CompletedTask;
 });
 
-// gRPC clients do not follow redirects.
+// gRPC clients do not follow redirects, and many health probes do not either.
 if (httpsPort > 0)
 {
-    app.UseWhen(context => context.Connection.LocalPort != options.Port, web => web.UseHttpsRedirection());
+    app.UseWhen(context => context.Connection.LocalPort != options.Port &&
+                           !context.Request.Path.StartsWithSegments(WebMetrics.HealthPath), web => web.UseHttpsRedirection());
 }
 
+app.UseWebSecurity();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
+app.MapWebMetrics(authentication, effective["Metrics:Token"]);
 app.MapStaticAssets();
 app.MapGrpcService<ServiceDiscoveryServer>();
 
