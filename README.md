@@ -36,6 +36,9 @@ The BlazorServer that is also available in this library is just a front end of t
 - [Pending](#Pending)
 - [License](#license)
 
+See also the [Wiki](https://github.com/dilandau2001/Dilan.ServiceDiscovery/wiki), with the code for each use case and a picture of each option, and
+the [changelog](CHANGELOG.md).
+
 ## Background
 
 The need for this library came from a project I was working on where we had several web apps that were develop using Core 2.0. Those apps were dependant on Microsoft
@@ -168,7 +171,7 @@ Server options are:
         /// <value>
         ///   <c>true</c> if [use secure connection]; otherwise, <c>false</c>.
         /// </value>
-        public bool UseSecureConnection { get; set; } = true;
+        public bool UseSecureConnection { get; set; } = false;
 
         /// <summary>
         /// Gets or sets the name of the certificate issuer name.
@@ -297,12 +300,38 @@ The library is netstandard 2.0. On .NET Framework the client uses the native Grp
 - **gRPC**: set `ServiceConfigurationOptions:ApiKey` in the server and `ApiKey` in `ClientConfigurationOptions`. Use it with `UseSecureConnection`.
 - **Web**: set `WebAuthentication:UserName` and `WebAuthentication:Password` to require a login.
 
-Both are disabled while empty.
+Both are disabled while empty, and the server warns about it when it starts. Without a web login everybody can see the
+services, but only the server machine (or who has the code written in the log) can change them.
+
+More options of `ServiceConfigurationOptions`, only in the configuration files or environment variables:
+
+- `ServiceApiKeys`: a key of its own for some services, for example `ServiceApiKeys:Orders`. Only a client with that key can
+  register `Orders`, so nobody who knows the shared `ApiKey` can impersonate it.
+- `PreviousApiKey`: also accepted as `ApiKey`. To change the key without stopping anything: put the old one here and the new
+  one in `ApiKey`, update the clients, and remove it.
+- `MaxInstances` (10000): more registrations are rejected.
+
+### Production checklist
+
+1. `UseSecureConnection` with a certificate the clients trust, and `AllowInvalidCertificates = false` in them.
+2. `ApiKey`, the web login and, if you use Prometheus, `Metrics:Token`.
+3. The ports reachable only from the networks that need them.
+4. `/healthz` and the alerts of [Metrics and health](#metrics-and-health).
+5. The latest .NET patch. The server warns when it starts if important security fixes are missing.
+6. Clients call `Stop` when they close, so the server stops handing them out at once.
+
+There is a single server. While it is down the clients use the instances they already know (see below), but new instances are
+not found until it is back.
 
 ### Settings page
 
-The web has a **Settings** page for the api key, the web login, registration times, auto discovery, ports, TLS and
-certificate. They are saved in `web-settings/` next to the application (secrets encrypted, the password hashed), which
+The web has a **Settings** page, with a picture of each option, in three parts:
+
+- **gRPC server**: what the services use. Api key, registration times, auto discovery, load balancing, gRPC port and TLS.
+- **This web**: the login and the ports for browsers.
+- **Certificate**: the one that both use.
+
+They are saved in `web-settings/` next to the application (secrets encrypted, the password hashed), which
 must be kept between deployments.
 
 - Priority: environment variables and command line, then the Settings page, then the configuration files.
@@ -310,6 +339,153 @@ must be kept between deployments.
 - Without a web login, settings can only be changed from the server machine, or with the code written in the log.
 - Behind a reverse proxy on the same machine every request looks local: enable the web login.
 - To start over, delete `web-settings/web-settings.json`.
+
+### Load balancing
+
+Besides the list of instances (`FindService`), a client can ask the server to choose one (`GetService`):
+
+```csharp
+var response = await client.GetService("Orders");
+
+if (response.Ok)
+{
+    // call response.Service.ServiceHost : response.Service.ServicePort
+}
+```
+
+The calls go directly from the caller to the chosen instance: the server only chooses, in a few microseconds,
+among the enabled and healthy instances. The strategy is configured in the server
+(`ServiceConfigurationOptions.LoadBalancingStrategy`, per service in `LoadBalancingOverrides`, or from the Settings page):
+
+| Strategy | Chooses | Needs |
+|---|---|---|
+| `RoundRobin` (default) | Each instance in turn | Nothing |
+| `WeightedRoundRobin` | In turn, proportionally to the weight, spread evenly (smooth, as NGINX) | `Weight` in the client options |
+| `Random` | At random, proportionally to the weight | Optional `Weight` |
+| `LeastConnections` | The fewest requests in progress for its weight | `TrackRequest` in the services |
+| `PowerOfTwoChoices` | The less loaded of two random instances | `TrackRequest` in the services |
+| `LeastResponseTime` | The fastest, taking into account its requests in progress | `TrackRequest` in the services |
+| `ResourceBased` | At random, more likely with more free CPU | `SystemInfoMetadataProvider` |
+| `ConsistentHash` | Always the same instance for the same key (sticky sessions, caches) | A key in `GetService`, or the caller IP is used |
+| `Principal` | The principal instance, the others only if there is none (active - passive) | Nothing |
+
+Services report their load by wrapping each request they attend:
+
+```csharp
+using (client.TrackRequest())
+{
+    // attend the request
+}
+```
+
+The load travels with each registration, so it is a few seconds old: the server also counts the instances it has
+handed out since then. Your own criterion can be plugged in with `ILoadBalancer`.
+
+### The manual in the web
+
+The **Manual** page of the web has two parts. **How to start** shows the code of the client for each use case, with the settings
+it expects in the web, and **Options** explains each one with a picture. It can be read without logging in, even when the web login is enabled, because it shows nothing about the server: neither its data nor its settings.
+
+### When something fails
+
+- **The server does not answer**: `FindService` and `GetService` use the instances found before, with the same strategy, and set
+  `FromCache` in the response. They are kept for `CacheMaxAgeSeconds` (1 hour, 0 disables it). The client keeps
+  trying to register and goes back to normal by itself.
+- **The server restarts**: its list starts empty and the clients fill it again in a few seconds. Meanwhile, they use what they know.
+- **The server hangs**: each call ends after `RequestTimeoutSeconds` (5).
+- **A service stops**: with `Stop` or `Dispose` it disappears at once. If it crashes, after `TimeOutInSeconds`.
+- **Offline instances** are removed after `RemoveOfflineAfterSeconds` (1 hour, 0 keeps them). Disabled ones are always kept.
+
+### When a client cannot connect to an instance
+
+An instance can be healthy for the server and still be out of reach for a client, because of a firewall or a route.
+Only the client can know it. `CallService` takes care: it asks for an instance, makes your call and, if it is not
+possible to connect, tries another one (`MaxAttempts`, 3):
+
+```csharp
+var orders = await client.CallService("Orders", service =>
+    http.GetStringAsync($"https://{service.ServiceHost}:{service.ServicePort}/orders"));
+```
+
+If none works it throws `ServiceUnreachableException`, with the addresses it tried. Only connection errors are tried again.
+With a time out or a lost connection the service may have attended the request, so the error is thrown as it is.
+
+To make the calls yourself, tell the client how they went:
+
+```csharp
+var found = await client.GetService("Orders");
+// ... it is not possible to connect:
+client.ReportFailure(found.Service, "Connection refused");
+```
+
+- That client stops receiving the instance for `UnreachableSeconds` (10). The time doubles if it fails again, up to 5 minutes.
+  `ReportSuccess` forgets the problem; `CallService` does it for you.
+- The other clients are not affected: one badly configured machine must not take a good service down.
+- If there is no alternative, `GetService` returns the instance anyway with `AllUnreachable` set. The same happens with the
+  `Principal` strategy when the principal fails, because using a passive instance could leave two of them active.
+- The Services page and the metric `service_discovery_server_connection_problems` show who cannot connect to whom, if the
+  client is registered.
+
+Some firewalls discard the packets without answering, and each call waits until its time out. With `TestConnection = true`,
+`GetService` opens a TCP connection first (`TestConnectionTimeoutMs`, 1000) and only returns instances that accept it.
+Each one is tested every 30 seconds at most.
+
+### Metrics and health
+
+The web server publishes, on the web ports:
+
+- `/healthz`: answers `200` while the server is running. Always open, also by http without redirection.
+- `/metrics`: metrics in Prometheus format. They include names and addresses of services, so:
+  - with `Metrics:Token` set (`Metrics__Token`, or `METRICS_TOKEN` in the Docker `.env` file), they need the header `Authorization: Bearer <token>`.
+  - without a token they are open, unless the web login is enabled: then only a signed in browser can read them.
+
+| Metric in Prometheus | Labels | Meaning |
+|---|---|---|
+| `service_discovery_server_instances` | `service`, `state` | Instances now: `available`, `disabled`, `starting`, `unhealthy`, `offline` |
+| `service_discovery_server_expirations_total` | `service` | Instances that stopped registering (stopped, crashed or lost the network) |
+| `service_discovery_server_registrations_total` | `service`, `result` | Registrations received |
+| `service_discovery_server_rejected_calls_total` | `method` | Calls with a wrong or missing api key |
+| `service_discovery_server_lookups_total` | `method`, `service`, `result` | `FindService` and `GetService` calls: `ok`, `no_instance`, `error` |
+| `service_discovery_server_lookup_duration_seconds` | `method` | Time the server needs to answer them (histogram) |
+| `service_discovery_server_assignments_total` | `service`, `address`, `strategy` | Times the load balancer chose each instance |
+| `service_discovery_server_connection_problems` | `caller`, `service`, `address` | Registered callers that cannot connect to an instance |
+
+Names that nobody has registered are counted as `(unknown)`. The metrics of Kestrel, ASP.NET Core and the .NET runtime
+are also included.
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: service-discovery
+    scheme: https
+    authorization:
+      credentials: <token>
+    tls_config:
+      ca_file: server.crt     # only for self-signed certificates
+    static_configs:
+      - targets: ["discovery-server:5295"]
+```
+
+Useful alerts (a service stopped on purpose also has no available instance, until it is removed from the list):
+
+| Alert | Expression |
+|---|---|
+| The server does not answer | `up{job="service-discovery"} == 0` |
+| A service has no available instance | `service_discovery_server_instances{state="available"} == 0` |
+| Instances are going down | `increase(service_discovery_server_expirations_total[5m]) > 0` |
+| Callers do not find a service | `sum by (service) (rate(service_discovery_server_lookups_total{result="no_instance"}[5m])) > 0` |
+| A service cannot connect to another | `service_discovery_server_connection_problems > 0` |
+| Wrong api keys | `increase(service_discovery_server_rejected_calls_total[5m]) > 0` |
+
+The library publishes them with `System.Diagnostics.Metrics`, also on .NET Framework, and has no dependency on Prometheus or
+OpenTelemetry. To collect them in your own application, server or client, listen to the meter `DiscoveryMetrics.MeterName`:
+
+```csharp
+services.AddOpenTelemetry().WithMetrics(m => m.AddMeter(DiscoveryMetrics.MeterName).AddPrometheusExporter());
+```
+
+Clients publish `service_discovery.client.connected` (1 or 0), `service_discovery.client.connections`,
+`service_discovery.client.registrations`, `service_discovery.client.lookup.duration` and `service_discovery.client.unreachable`.
 
 ### Docker
 
@@ -321,12 +497,24 @@ Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` 
 docker compose up --build
 ```
 
-Optionally add `API_KEY`, `WEB_USER` and `WEB_PASSWORD` to the `.env` file.
+The file also needs `API_KEY`, `WEB_USER` and `WEB_PASSWORD`, and optionally `METRICS_TOKEN`.
 
 Web: https://localhost:5295, gRPC: port 6000. Auto discovery (multicast) is disabled in Docker, so clients must set `DiscoveryServerHost`.
 Any option can be overridden with environment variables such as `ServiceConfigurationOptions__Port`.
 
+### Performance
+
+`GetService` takes less than 0.1 ms in the server. Measure your own machine with the load test, never against a server in use:
+
+```powershell
+dotnet run -c Release --project Test/Samples/LoadTest -- --instances 1000 --callers 64 --seconds 60 --no-tls
+```
+
 ### Client side
+
+The quickest way to start is the page **Manual > How to start** of the web. Its samples are in
+[Src/BlazorServer/Samples](Src/BlazorServer/Samples). TLS is off by default in the library, in client and server, and on in
+the web server: set `UseSecureConnection` to the same value in both sides.
 
 The client constructor looks like this
 
@@ -422,7 +610,7 @@ Client options are the following:
         /// <value>
         ///   <c>true</c> if [use secure connection]; otherwise, <c>false</c>.
         /// </value>
-        public bool UseSecureConnection { get; set; } = true;
+        public bool UseSecureConnection { get; set; } = false;
 
         /// <summary>
         /// Gets or sets a value indicating whether [allow invalid certificates] is enabled.
@@ -466,8 +654,9 @@ PRs accepted and I will be really greatfull for them.
 ## Pending
 
 There are several things I haven't addressed yet.
-- Create a DNS resolver logic. Current implemtentation allows you to ask discovery server for the list of services that matches your request. The idea of this feature
-would be to make the server give you the "best" one, where the best should follow a configured logic. In other words, the server would potentially become a load balancer.
+- Evaluate update of Grpc.Core.
+- Evaluate options to support high availability.
+- Evaluate Dashboard, History.
 
 
 ## License

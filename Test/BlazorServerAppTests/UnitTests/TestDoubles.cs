@@ -33,16 +33,18 @@ namespace BlazorServerAppTests.UnitTests
     internal sealed class FakeCallContext : ServerCallContext
     {
         private readonly Metadata _headers = new();
+        private readonly string _peer;
 
-        public FakeCallContext(string? apiKey = null)
+        public FakeCallContext(string? apiKey = null, string peer = "peer")
         {
+            _peer = peer;
             if (apiKey != null)
                 _headers.Add(StaticHelpers.ApiKeyHeader, apiKey);
         }
 
         protected override string MethodCore => "method";
         protected override string HostCore => "localhost";
-        protected override string PeerCore => "peer";
+        protected override string PeerCore => _peer;
         protected override DateTime DeadlineCore => DateTime.MaxValue;
         protected override Metadata RequestHeadersCore => _headers;
         protected override CancellationToken CancellationTokenCore => CancellationToken.None;

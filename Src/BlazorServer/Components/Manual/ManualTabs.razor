@@ -1,0 +1,11 @@
+<nav class="tabs" aria-label="Parts of the manual">
+    <a class="tab" href="manual/start" aria-current="@(Start ? "page" : null)">How to start<small>code for each case</small></a>
+    <a class="tab" href="manual" aria-current="@(Start ? null : "page")">Options<small>what each one does</small></a>
+</nav>
+
+@code {
+    /// <summary>
+    /// True in the page of the first steps.
+    /// </summary>
+    [Parameter] public bool Start { get; set; }
+}

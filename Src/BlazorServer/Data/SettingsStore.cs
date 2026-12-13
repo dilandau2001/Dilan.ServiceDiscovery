@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.Configuration;
 
 namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
 {
@@ -63,16 +64,65 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         {
             lock (_sync)
             {
-                var overrides = _values
-                    .Where(n => !_ignored.Contains(n.Key) && !IsLocked(n.Key))
-                    .ToDictionary(n => n.Key, n => (string?)n.Value);
-
-                return new ConfigurationBuilder()
-                    .AddConfiguration(_configuration)
-                    .AddInMemoryCollection(overrides)
-                    .Build();
+                return Build(_values.Where(n => !_ignored.Contains(n.Key)));
             }
         }
+
+        /// <summary>
+        /// The configuration as it would be after <see cref="Replace"/>, to check it before saving.
+        /// </summary>
+        public IConfiguration Preview(string[] keys, IReadOnlyDictionary<string, string> changes)
+        {
+            lock (_sync)
+            {
+                return Build(Merge(keys, changes));
+            }
+        }
+
+        /// <summary>
+        /// Stores the values of a group of settings. The ones missing in changes go back to the configuration files,
+        /// except a certificate password that was not typed again. Forgets also the ignored values: what was checked
+        /// did not include them, so they must not come back in the next start.
+        /// </summary>
+        public void Replace(string[] keys, IReadOnlyDictionary<string, string> changes)
+        {
+            lock (_sync)
+            {
+                var merged = Merge(keys, changes);
+                _values.Clear();
+
+                foreach (var pair in merged)
+                    _values[pair.Key] = pair.Value;
+
+                _ignored.Clear();
+                Save();
+            }
+        }
+
+        private Dictionary<string, string> Merge(string[] keys, IReadOnlyDictionary<string, string> changes)
+        {
+            var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var pair in _values)
+            {
+                var keepPassword = pair.Key == SettingsKeys.CertificatePassword && changes.Count > 0;
+
+                if (!_ignored.Contains(pair.Key) && (!keys.Contains(pair.Key, StringComparer.OrdinalIgnoreCase) || keepPassword))
+                    merged[pair.Key] = pair.Value;
+            }
+
+            // Locked values keep what the environment says, whatever was posted.
+            foreach (var pair in changes.Where(n => !IsLocked(n.Key)))
+                merged[pair.Key] = pair.Value;
+
+            return merged;
+        }
+
+        private IConfiguration Build(IEnumerable<KeyValuePair<string, string>> values) =>
+            new ConfigurationBuilder()
+                .AddConfiguration(_configuration)
+                .AddInMemoryCollection(values.Where(n => !IsLocked(n.Key)).ToDictionary(n => n.Key, n => (string?)n.Value))
+                .Build();
 
         /// <summary>
         /// True when any of the keys has been set from the web.

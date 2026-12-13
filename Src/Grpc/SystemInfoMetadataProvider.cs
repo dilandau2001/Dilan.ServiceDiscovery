@@ -33,8 +33,17 @@ namespace Dilan.GrpcServiceDiscovery.Grpc
         /// <returns></returns>
         public Dictionary<string, string> GetMetadata()
         {
-            Process p = Process.GetCurrentProcess();
+            using (var p = Process.GetCurrentProcess())
+            {
+                return GetMetadata(p);
+            }
+        }
 
+        /// <summary>
+        /// Reads the values of a process.
+        /// </summary>
+        private Dictionary<string, string> GetMetadata(Process p)
+        {
             if (_metadata == null)
             {  
                 string cMyProcessName = p.ProcessName;

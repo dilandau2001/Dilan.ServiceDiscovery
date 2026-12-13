@@ -26,4 +26,17 @@
     <ProjectReference Include="..\..\Src\Grpc\Dilan.GrpcServiceDiscovery.Grpc.csproj" />
   </ItemGroup>
 
+  <!-- Web code tested without referencing the web. -->
+  <ItemGroup>
+    <Compile Include="..\..\Src\BlazorServer\Data\RuntimeSecurity.cs" Link="Web\RuntimeSecurity.cs" />
+    <Compile Include="..\..\Src\BlazorServer\Data\SettingsStore.cs" Link="Web\SettingsStore.cs" />
+    <Compile Include="..\..\Src\BlazorServer\Data\SettingsKeys.cs" Link="Web\SettingsKeys.cs" />
+  </ItemGroup>
+
+  <!-- Code shown in the manual of the web: compiled here so it cannot become outdated. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <Compile Include="..\..\Src\BlazorServer\Samples\*.cs" LinkBase="Samples" />
+  </ItemGroup>
+
 </Project>

@@ -553,6 +553,16 @@ details dd {
 }
 
 /* ---------- settings ---------- */
+.form-card h3 {
+    margin: 16px 0 2px;
+    font-size: 15px;
+}
+
+.table td.number {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+
 .settings-page {
     display: flex;
     flex-direction: column;
@@ -605,6 +615,16 @@ details dd {
     border-radius: 8px;
 }
 
+.notice ul {
+    margin: 6px 0 0;
+    padding-left: 18px;
+}
+
+.page-header ~ .notice + .notice,
+.page-header ~ .notice + .card {
+    margin-top: 16px;
+}
+
 .notice-ok {
     background: var(--ok-soft);
     color: var(--ok);
@@ -636,6 +656,271 @@ details dd {
     word-break: break-all;
 }
 
+/* Long paths must not make the page wider than the screen. */
+.form-card code,
+.option code {
+    overflow-wrap: anywhere;
+}
+
+.form-card .warning {
+    margin-left: 4px;
+}
+
+/* ---------- manual ---------- */
+.learn {
+    float: right;
+    font-size: 13px;
+    font-weight: 400;
+}
+
+.manual-index {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 18px;
+    margin-bottom: 8px;
+}
+
+.manual-section {
+    padding-top: 22px;
+    scroll-margin-top: 0;
+}
+
+.manual-section h2 {
+    font-size: 18px;
+}
+
+.manual-section > p {
+    margin: 4px 0 14px;
+    max-width: 75ch;
+    color: var(--muted);
+}
+
+.options {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+    gap: 14px;
+}
+
+.option {
+    overflow: hidden;
+}
+
+.picture {
+    display: block;
+    width: 100%;
+    padding: 12px;
+    background: var(--surface-2);
+}
+
+.option-text {
+    padding: 14px 18px 16px;
+}
+
+.option-text h3 {
+    margin: 0;
+    font-size: 15px;
+}
+
+.option-text p {
+    margin: 6px 0 0;
+}
+
+.option-text .option-initial {
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.option .picture {
+    border-bottom: 1px solid var(--border);
+}
+
+/* In forms and samples the picture is one more element, with its own border. */
+.illustrations {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+    gap: 12px;
+    margin: 4px 0 16px;
+}
+
+.illustrations .picture,
+.field .picture,
+.choice > .picture,
+.use-case .picture {
+    max-width: 400px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.field .picture {
+    margin-top: 8px;
+}
+
+.tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 18px;
+}
+
+.tab {
+    padding: 7px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.tab small {
+    display: block;
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.tab[aria-current] {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    color: var(--accent);
+}
+
+.use-cases {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    margin-top: 14px;
+}
+
+.use-case {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    gap: 20px;
+    padding: 18px 20px;
+    scroll-margin-top: 12px;
+}
+
+.use-case h2 {
+    font-size: 17px;
+}
+
+.use-case h3 {
+    margin: 14px 0 4px;
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.use-case p,
+.use-case ul {
+    margin: 6px 0 0;
+}
+
+.use-case ul {
+    padding-left: 18px;
+}
+
+.use-case-code {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.expected {
+    margin: 0;
+}
+
+.expected div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    padding: 6px 0;
+    border-top: 1px solid var(--border);
+}
+
+.expected dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    font-weight: 600;
+}
+
+.code {
+    margin: 0;
+    padding: 14px 16px;
+    overflow-x: auto;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    line-height: 1.5;
+}
+
+/* Colors of the pictures: ink for lines and texts, soft for the inside of the boxes. */
+.picture {
+    --ink: var(--muted);
+    --soft: var(--surface);
+}
+
+.picture .accent {
+    --ink: var(--accent);
+    --soft: var(--accent-soft);
+}
+
+.picture .ok {
+    --ink: var(--ok);
+    --soft: var(--ok-soft);
+}
+
+.picture .warn {
+    --ink: var(--warn);
+    --soft: var(--warn-soft);
+}
+
+.picture .bad {
+    --ink: var(--bad);
+    --soft: var(--bad-soft);
+}
+
+.picture .off {
+    --ink: var(--off);
+    --soft: var(--off-soft);
+}
+
+.pic-box {
+    fill: var(--soft);
+    stroke: var(--ink);
+    stroke-width: 1.5;
+}
+
+.pic-line {
+    fill: none;
+    stroke: var(--ink);
+    stroke-linecap: round;
+}
+
+.pic-line.dashed {
+    stroke-dasharray: 4 5;
+}
+
+.pic-head,
+.pic-fill {
+    fill: var(--ink);
+}
+
+.pic-knob {
+    fill: var(--surface);
+}
+
+.pic-name,
+.pic-note {
+    fill: var(--ink);
+    font-size: 11px;
+}
+
+.pic-name {
+    font-size: 12px;
+    font-weight: 600;
+}
+
 /* ---------- blazor ---------- */
 #blazor-error-ui {
     display: none;
@@ -656,6 +941,12 @@ details dd {
 }
 
 /* ---------- small screens ---------- */
+@media (max-width: 1200px) {
+    .use-case {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
 @media (max-width: 900px) {
     .columns {
         grid-template-columns: minmax(0, 1fr);

@@ -8,6 +8,7 @@
     var all = Services.ToList();
     var shown = all.Where(Matches).ToList();
     var offline = all.Count(n => n.HealthState == EnumServiceHealth.Offline);
+    var problems = ConnectionProblem.Find(all);
 }
 
 <div class="page-header">
@@ -15,10 +16,37 @@
         <h1>Services</h1>
         <p>Real time status of the registered instances.</p>
     </div>
-    <button class="button" @onclick="Service.Clear" disabled="@(offline == 0)">
+    <button class="button" @onclick="Clear" disabled="@(offline == 0 || !CanEdit)">
         Clear offline (@offline)
     </button>
 </div>
+
+@if (!CanEdit)
+{
+    <div class="notice notice-warn">
+        Read only: there is no web login and this is not the server machine. Unlock the changes in <a href="settings">Settings</a>.
+    </div>
+}
+
+@if (problems.Count > 0)
+{
+    <div class="notice notice-bad">
+        <strong>Some services cannot connect to others.</strong> Check the network and the firewalls between them.
+        <ul>
+            @foreach (var problem in problems.Take(MaxProblems))
+            {
+                <li>
+                    @problem.Caller.ServiceName (@problem.Caller.Address:@problem.Caller.Port) cannot connect to
+                    @problem.Target.ServiceName (@problem.Target.Address:@problem.Target.Port). @problem.Reason
+                </li>
+            }
+        </ul>
+        @if (problems.Count > MaxProblems)
+        {
+            <span>And @(problems.Count - MaxProblems) more.</span>
+        }
+    </div>
+}
 
 <section class="card">
     <div class="card-header">
@@ -50,6 +78,7 @@
                     <th>Scope</th>
                     <th>Health</th>
                     <th>Last seen</th>
+                    <th title="Times GetService chose this instance">Picked</th>
                     <th>Metadata</th>
                     <th>Enabled</th>
                 </tr>
@@ -69,6 +98,7 @@
                         <td>@item.Scope</td>
                         <td><span class="@BadgeClass(item.HealthState)">@item.HealthState</span></td>
                         <td class="nowrap" title="@item.LastRefreshTime.LocalDateTime">@Ago(item.LastRefreshTime)</td>
+                        <td class="number">@item.Assignments</td>
                         <td>
                             @if (item.Metadata is { Count: > 0 })
                             {
@@ -86,7 +116,8 @@
                         </td>
                         <td>
                             <label class="switch">
-                                <input type="checkbox" role="switch" aria-label="Enable @item.ServiceName at @item.Address:@item.Port" @bind="item.Enabled" />
+                                <input type="checkbox" role="switch" aria-label="Enable @item.ServiceName at @item.Address:@item.Port" checked="@item.Enabled" disabled="@(!CanEdit)"
+                                       @onchange="e => SetEnabled(item, e.Value is true)" />
                             </label>
                         </td>
                     </tr>
@@ -98,6 +129,30 @@
 </section>
 
 @code {
+    /// <summary>
+    /// True when this visitor can change things.
+    /// </summary>
+    [CascadingParameter(Name = "CanEdit")]
+    private bool CanEdit { get; set; }
+
+    // Checked here too: a manipulated browser can send the events of disabled controls.
+    private void Clear()
+    {
+        if (CanEdit)
+            Service.Clear();
+    }
+
+    private void SetEnabled(ServiceModel item, bool enabled)
+    {
+        if (CanEdit)
+            item.Enabled = enabled;
+    }
+
+    /// <summary>
+    /// Connection problems shown at most.
+    /// </summary>
+    private const int MaxProblems = 20;
+
     /// <summary>
     /// Text typed in the search box.
     /// </summary>

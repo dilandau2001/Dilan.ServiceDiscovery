@@ -1,0 +1,16 @@
+@* A setting of the server and the value that a use case needs. *@
+<div>
+    <dt><a href="@Where">@Name</a></dt>
+    <dd>@Value</dd>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Name { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public string Value { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Page where it is changed.
+    /// </summary>
+    [Parameter] public string Where { get; set; } = "settings/grpc";
+}

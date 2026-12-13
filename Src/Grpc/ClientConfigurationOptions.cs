@@ -97,5 +97,44 @@
         /// Shared key sent to the server. Required when the server has an ApiKey configured.
         /// </summary>
         public string ApiKey { get; set; } = string.Empty;
+
+        /// <summary>
+        /// Relative capacity of this instance for the weighted load balancing strategies, from 1 to 10000.
+        /// An instance with weight 2 receives twice the requests of one with weight 1.
+        /// </summary>
+        public int Weight { get; set; } = 1;
+
+        /// <summary>
+        /// Seconds to wait for each answer of the server. Without a limit, a server that hangs would stop this client.
+        /// </summary>
+        public int RequestTimeoutSeconds { get; set; } = 5;
+
+        /// <summary>
+        /// While the server does not answer, FindService and GetService use the instances they found before, if they
+        /// are not older than these seconds. The response has FromCache set. 0 disables it.
+        /// </summary>
+        public int CacheMaxAgeSeconds { get; set; } = 3600;
+
+        /// <summary>
+        /// Seconds an instance is set aside after ReportFailure. It doubles while it keeps failing, up to 5 minutes.
+        /// </summary>
+        public int UnreachableSeconds { get; set; } = 10;
+
+        /// <summary>
+        /// Opens a TCP connection to the instance before GetService returns it, and chooses another if it does not work.
+        /// Useful with firewalls that discard the packets, where a call takes a long time to fail.
+        /// Each instance is tested every 30 seconds at most.
+        /// </summary>
+        public bool TestConnection { get; set; }
+
+        /// <summary>
+        /// Maximum time of each connection test, in milliseconds.
+        /// </summary>
+        public int TestConnectionTimeoutMs { get; set; } = 1000;
+
+        /// <summary>
+        /// Instances that CallService tries before giving up.
+        /// </summary>
+        public int MaxAttempts { get; set; } = 3;
     }
 }

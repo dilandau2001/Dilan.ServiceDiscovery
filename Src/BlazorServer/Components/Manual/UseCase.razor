@@ -1,0 +1,69 @@
+@* One way of using the server: the code of the client and the settings it expects in this web. *@
+<section class="card use-case" id="@Id">
+    <div class="use-case-text">
+        <h2>@Title</h2>
+        @ChildContent
+        @if (Settings is not null)
+        {
+            <h3>In this web</h3>
+            <dl class="expected">
+                @Settings
+            </dl>
+        }
+        @if (Result is not null)
+        {
+            <h3>You should see</h3>
+            <p>@Result</p>
+        }
+    </div>
+    <div class="use-case-code">
+        @if (Picture is not null)
+        {
+            <Illustration Name="@Picture" />
+        }
+        @if (Command is not null)
+        {
+            <CodeSample Text="@Command" />
+        }
+        @if (Sample is not null)
+        {
+            <CodeSample Name="@Sample" />
+        }
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public string Id { get; set; } = string.Empty;
+
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+
+    /// <summary>
+    /// When to use it and what to take care of.
+    /// </summary>
+    [Parameter, EditorRequired] public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>
+    /// Settings of the server, as ExpectedSetting.
+    /// </summary>
+    [Parameter] public RenderFragment? Settings { get; set; }
+
+    /// <summary>
+    /// How to know that it works.
+    /// </summary>
+    [Parameter] public string? Result { get; set; }
+
+    /// <summary>
+    /// Name of the illustration.
+    /// </summary>
+    [Parameter] public string? Picture { get; set; }
+
+    /// <summary>
+    /// Commands for a terminal.
+    /// </summary>
+    [Parameter] public string? Command { get; set; }
+
+    /// <summary>
+    /// File of the Samples folder.
+    /// </summary>
+    [Parameter] public string? Sample { get; set; }
+}

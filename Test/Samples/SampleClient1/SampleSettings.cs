@@ -19,6 +19,7 @@ internal sealed class SampleSettings
           --no-tls                      Connect without TLS
           --allow-invalid-certificate   Accept untrusted certificates (testing only)
           --api-key <key>               Api key, or the SERVICE_DISCOVERY_API_KEY environment variable
+          --weight <1-10000>            Capacity of this instance for weighted load balancing (default: 1)
           --verbose                     Show all the library traces
         """;
 
@@ -42,6 +43,8 @@ internal sealed class SampleSettings
     public string ApiKey { get; private set; } = Environment.GetEnvironmentVariable("SERVICE_DISCOVERY_API_KEY") ?? string.Empty;
 
     public bool Verbose { get; private set; }
+
+    public int Weight { get; private set; } = 1;
 
     public bool ShowHelp { get; private set; }
 
@@ -77,6 +80,11 @@ internal sealed class SampleSettings
                 case "--allow-invalid-certificate": settings.AllowInvalidCertificate = true; break;
                 case "--api-key": settings.ApiKey = Value(); break;
                 case "--verbose": settings.Verbose = true; break;
+                case "--weight":
+                    settings.Weight = int.TryParse(Value(), out var weight) && weight is >= 1 and <= 10000
+                        ? weight
+                        : throw new ArgumentException("Option --weight needs a number between 1 and 10000.");
+                    break;
                 case "--help": settings.ShowHelp = true; break;
                 default: throw new ArgumentException($"Unknown option {option}.");
             }

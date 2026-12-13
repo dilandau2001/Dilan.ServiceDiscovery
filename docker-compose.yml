@@ -1,7 +1,8 @@
 # Usage, from this folder:
 #   1. Create the certificate: .\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString)
 #   2. Put its password in a .env file next to this one:  CERT_PASSWORD=yourpassword
-#      Optional: API_KEY=...  WEB_USER=...  WEB_PASSWORD=...
+#      and the secrets that protect the server:  API_KEY=...  WEB_USER=...  WEB_PASSWORD=...
+#      Optional, only to read /metrics from Prometheus:  METRICS_TOKEN=...
 #   3. docker compose up --build
 services:
   app:
@@ -19,16 +20,24 @@ services:
       ServiceConfigurationOptions__UseCertificateFilePassword: ${CERT_PASSWORD:?Set CERT_PASSWORD in a .env file}
       # Multicast does not cross the Docker network: clients must set DiscoveryServerHost.
       ServiceConfigurationOptions__EnableAutoDiscover: "false"
-      # Optional security, set them in the .env file.
-      ServiceConfigurationOptions__ApiKey: ${API_KEY:-}
-      WebAuthentication__UserName: ${WEB_USER:-}
-      WebAuthentication__Password: ${WEB_PASSWORD:-}
+      # Required: in a container the ports are open to the network. An empty value disables the protection (API_KEY=).
+      ServiceConfigurationOptions__ApiKey: ${API_KEY?Set API_KEY in the .env file, clients need the same key}
+      WebAuthentication__UserName: ${WEB_USER?Set WEB_USER in the .env file}
+      WebAuthentication__Password: ${WEB_PASSWORD?Set WEB_PASSWORD in the .env file}
+      Metrics__Token: ${METRICS_TOKEN:-}
       Logging__LogLevel__Default: Information
       Logging__LogLevel__Microsoft.AspNetCore: Warning
     volumes:
       - ${CERT_FILE:-./Src/BlazorServer/dilan.serviceDiscovery.pfx}:/certs/server.pfx:ro
       - dataprotection:/home/app/.aspnet/DataProtection-Keys
       - websettings:/app/web-settings
+    healthcheck:
+      # The image has no curl.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5294 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     restart: unless-stopped
 
 volumes:

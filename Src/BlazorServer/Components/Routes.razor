@@ -1,6 +1,17 @@
-<Router AppAssembly="typeof(Program).Assembly">
-    <Found Context="routeData">
-        <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
-        <FocusOnNavigate RouteData="routeData" Selector="h1" />
-    </Found>
-</Router>
+<CascadingValue Name="CanEdit" Value="CanEdit" IsFixed="true">
+    <Router AppAssembly="typeof(Program).Assembly">
+        <Found Context="routeData">
+            <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
+            <FocusOnNavigate RouteData="routeData" Selector="h1" />
+        </Found>
+    </Router>
+</CascadingValue>
+
+@code {
+    /// <summary>
+    /// True when this visitor can change things. Decided from the http request, which interactive pages do not
+    /// have. Blazor sends it encrypted to the browser, so it cannot be forged.
+    /// </summary>
+    [Parameter]
+    public bool CanEdit { get; set; }
+}
