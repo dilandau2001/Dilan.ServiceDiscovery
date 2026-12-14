@@ -48,7 +48,9 @@
     </div>
 </EditForm>
 
-<p class="help">Without login, anyone who reaches this web can see the services. You can add it later in Settings.</p>
+<p class="help">
+    Without login, anyone who reaches this web can see the services, but changes need the code of the log. You can add it later in Settings.
+</p>
 <p class="help"><a href="manual">Read the manual</a></p>
 
 @code {
@@ -81,6 +83,14 @@
         if (!Authentication.SetupPending)
             return;
 
+        // Without the code: it gives no permission, the settings stay locked.
+        if (posted.Action == "skip")
+        {
+            await Apply(new Dictionary<string, string> { [SettingsKeys.SetupDone] = "true" });
+            Navigation.NavigateTo(_canEdit ? "settings/grpc?done=setup" : "");
+            return;
+        }
+
         if (!_canEdit)
         {
             if (!Access.TryUnlock(Http, posted.Code))
@@ -90,13 +100,6 @@
             }
 
             _canEdit = true;
-        }
-
-        if (posted.Action == "skip")
-        {
-            await Apply(new Dictionary<string, string> { [SettingsKeys.SetupDone] = "true" });
-            Navigation.NavigateTo("settings/grpc?done=setup");
-            return;
         }
 
         _error = WebAuthenticationOptions.FindProblem(posted.UserName, posted.Password, posted.Repeat);
