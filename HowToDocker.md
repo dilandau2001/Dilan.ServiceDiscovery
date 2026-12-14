@@ -68,6 +68,9 @@ The warnings about the api key, the certificate and the encryption are normal no
 The code is needed because the ports are open to your network: only somebody with access to the server can read its log.
 There is a new one every time the server starts.
 
+You can also press *Continue without login*, which does not need the code. Then anyone who reaches the web can see the services, and
+changing the settings asks for the code.
+
 ## Step 4. Connect a service
 
 Services can already register, without TLS nor key. With this repository and the
