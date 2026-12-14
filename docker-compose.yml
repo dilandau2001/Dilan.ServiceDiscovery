@@ -3,9 +3,11 @@
 #   2. Put its password in a .env file next to this one:  CERT_PASSWORD=yourpassword
 #      and the secrets that protect the server:  API_KEY=...  WEB_USER=...  WEB_PASSWORD=...
 #      Optional, only to read /metrics from Prometheus:  METRICS_TOKEN=...
-#   3. docker compose up --build
+#   3. docker compose pull, and docker compose up -d     (published image)
+#      or docker compose up --build -d                   (your own code)
 services:
   app:
+    image: ghcr.io/dilandau2001/dilan-servicediscovery:${VERSION:-latest}
     build:
       context: .
       dockerfile: Dockerfile

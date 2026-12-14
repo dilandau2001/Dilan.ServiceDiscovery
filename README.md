@@ -446,8 +446,12 @@ New to Docker? Follow the step by step guide in [HowToDocker.md](HowToDocker.md)
 Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` file next to `docker-compose.yml` and run:
 
 ```powershell
-docker compose up --build
+docker compose pull
+docker compose up -d
 ```
+
+It uses the published image, [`ghcr.io/dilandau2001/dilan-servicediscovery`](https://github.com/dilandau2001/Dilan.ServiceDiscovery/pkgs/container/dilan-servicediscovery).
+It is built again every month with the security fixes of Linux and .NET. To build your own, use `docker compose up --build -d`.
 
 The file also needs `API_KEY`, `WEB_USER` and `WEB_PASSWORD`, and optionally `METRICS_TOKEN`.
 
