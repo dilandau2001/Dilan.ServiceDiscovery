@@ -1,0 +1,130 @@
+@page "/setup"
+@layout CenteredLayout
+@attribute [AllowAnonymous]
+@attribute [ExcludeFromInteractiveRouting]
+@inject ServerSettings Server
+@inject SettingsAccess Access
+@inject WebAuthenticationOptions Authentication
+@inject NavigationManager Navigation
+
+@* Shown until somebody creates the user or chooses to continue without it, see UseFirstSetup. *@
+<PageTitle>First steps - Service Discovery</PageTitle>
+
+<h1>Welcome</h1>
+<p class="help">The server is running. Create the user that can enter this web and change its settings.</p>
+
+@if (_error is not null)
+{
+    <p class="alert" role="alert">@_error</p>
+}
+
+<EditForm Model="Model" FormName="setup" OnValidSubmit="Save">
+    @if (!_canEdit)
+    {
+        <div class="field">
+            <label for="code">Code of the server log</label>
+            <InputText id="code" class="input" @bind-Value="Model!.Code" autocomplete="off" />
+            <span class="help">
+                Only somebody with access to the server can do this. The code is in the last lines of its log
+                (in Docker: <code>docker logs</code> and the name of the container).
+            </span>
+        </div>
+    }
+    <div class="field">
+        <label for="user">User name</label>
+        <InputText id="user" class="input" @bind-Value="Model!.UserName" autocomplete="username" maxlength="100" />
+    </div>
+    <div class="field">
+        <label for="password">Password (8 or more characters)</label>
+        <InputText id="password" type="password" class="input" @bind-Value="Model!.Password" autocomplete="new-password" maxlength="200" />
+    </div>
+    <div class="field">
+        <label for="repeat">Repeat the password</label>
+        <InputText id="repeat" type="password" class="input" @bind-Value="Model!.Repeat" autocomplete="new-password" maxlength="200" />
+    </div>
+    <div class="buttons">
+        <button type="submit" class="button button-primary" name="Model.Action" value="create">Create the user</button>
+        <button type="submit" class="button" name="Model.Action" value="skip">Continue without login</button>
+    </div>
+</EditForm>
+
+<p class="help">Without login, anyone who reaches this web can see the services. You can add it later in Settings.</p>
+<p class="help"><a href="manual">Read the manual</a></p>
+
+@code {
+    [CascadingParameter]
+    private HttpContext Http { get; set; } = default!;
+
+    [SupplyParameterFromForm(FormName = "setup")]
+    private SetupModel? Model { get; set; }
+
+    private bool _canEdit;
+    private string? _error;
+
+    protected override void OnInitialized()
+    {
+        // Once it is done this page must not change anything.
+        if (!Authentication.SetupPending)
+            Navigation.NavigateTo("");
+
+        Model ??= new SetupModel();
+        _canEdit = Access.CanEdit(Http);
+    }
+
+    private async Task Save()
+    {
+        var posted = Model!;
+
+        // Passwords are never sent back in the page.
+        Model = new SetupModel { UserName = posted.UserName };
+
+        if (!Authentication.SetupPending)
+            return;
+
+        if (!_canEdit)
+        {
+            if (!Access.TryUnlock(Http, posted.Code))
+            {
+                _error = "Wrong code. There is a new one every time the server starts.";
+                return;
+            }
+
+            _canEdit = true;
+        }
+
+        if (posted.Action == "skip")
+        {
+            await Apply(new Dictionary<string, string> { [SettingsKeys.SetupDone] = "true" });
+            Navigation.NavigateTo("settings/grpc?done=setup");
+            return;
+        }
+
+        _error = WebAuthenticationOptions.FindProblem(posted.UserName, posted.Password, posted.Repeat);
+
+        if (_error is not null)
+            return;
+
+        await Apply(WebAuthenticationOptions.ToSettings(posted.UserName!, posted.Password!));
+        await Http.SignInWebAsync(Authentication);
+        Navigation.NavigateTo("settings/grpc?done=setup");
+    }
+
+    private async Task Apply(IReadOnlyDictionary<string, string> changes)
+    {
+        Server.Store.Set(changes);
+        await Server.ApplyAsync();
+    }
+
+    private sealed class SetupModel
+    {
+        public string? Code { get; set; }
+
+        public string? UserName { get; set; }
+
+        public string? Password { get; set; }
+
+        public string? Repeat { get; set; }
+
+        public string? Action { get; set; }
+    }
+}

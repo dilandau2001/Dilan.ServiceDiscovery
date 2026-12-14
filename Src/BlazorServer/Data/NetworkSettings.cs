@@ -34,11 +34,50 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
                 configuration.GetValue(SettingsKeys.HttpPort, 5294),
                 configuration.GetValue(SettingsKeys.HttpsPort, 5295),
                 options.Port,
-                options.UseSecureConnection,
+                string.IsNullOrEmpty(configuration[SettingsKeys.UseTls])
+                    ? configuration.GetValue(SettingsKeys.InitialTls, true)
+                    : options.UseSecureConnection,
                 options.UseCertificateFile,
                 options.CertificateIssuerName ?? string.Empty,
                 options.CertificateFilePath ?? string.Empty,
                 options.UseCertificateFilePassword ?? string.Empty);
+        }
+
+        /// <summary>
+        /// Decides in the first start if gRPC uses TLS, when the configuration does not say it: only if there is a
+        /// certificate, because clients would reject the one created by the server. It is saved, so encryption is never
+        /// turned on or off later because a certificate appears or disappears.
+        /// </summary>
+        public static void DecideInitialTls(SettingsStore store)
+        {
+            var configuration = store.Effective();
+
+            if (!string.IsNullOrEmpty(configuration[SettingsKeys.UseTls]) ||
+                !string.IsNullOrEmpty(configuration[SettingsKeys.InitialTls]))
+            {
+                return;
+            }
+
+            bool tls;
+
+            try
+            {
+                tls = !ServerCertificate.IsMissing(From(configuration));
+            }
+            catch (InvalidOperationException)
+            {
+                // There is one but it cannot be used, for example because it has expired. Not a reason to stop encrypting.
+                tls = true;
+            }
+
+            try
+            {
+                store.Set(new Dictionary<string, string> { [SettingsKeys.InitialTls] = tls.ToString() });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // Applied in this start, and decided again in the next one.
+            }
         }
 
         /// <summary>
@@ -66,18 +105,20 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
                     return $"Port {port} is already used by another program or not allowed.";
             }
 
-            if (!NeedsCertificate)
-                return null;
+            return NeedsCertificate ? FindCertificateProblem() : null;
+        }
 
+        /// <summary>
+        /// Returns why the certificate cannot be used, or null if it can or the server creates its own.
+        /// </summary>
+        public string? FindCertificateProblem()
+        {
             try
             {
-                using var certificate = CertificateExporter.LoadServerCertificate(new ServiceConfigurationOptions
-                {
-                    UseCertificateFile = UseCertificateFile,
-                    CertificateIssuerName = CertificateName,
-                    CertificateFilePath = CertificatePath,
-                    UseCertificateFilePassword = CertificatePassword
-                });
+                if (ServerCertificate.IsMissing(this))
+                    return null;
+
+                using var certificate = ServerCertificate.Load(this, string.Empty);
 
                 return certificate.HasPrivateKey ? null : "The certificate has no private key.";
             }

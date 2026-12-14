@@ -80,7 +80,7 @@ dotnet add package Dilan.GrpcServiceDiscovery.Grpc
 See release assets:
 https://github.com/dilandau2001/Dilan.ServiceDiscovery/releases
 
-It needs the ASP.NET Core 10 runtime and a [certificate](#certificates-secure-connection). To run it in Docker, see [HowToDocker.md](HowToDocker.md).
+It needs the ASP.NET Core 10 runtime. The first time, the web asks you to create the user, and the rest is configured there. To run it in Docker, see [HowToDocker.md](HowToDocker.md).
 
 ## Usage
 
@@ -162,7 +162,7 @@ It is not prepared for IIS: the gRPC service needs a port of its own, which IIS 
 
 Service configuration is read from app settings and can be manually modified to match your needs.
 
-The file `appsettings.json` looks like this. Some values are different from the defaults of the library, for example TLS is enabled:
+The file `appsettings.json` looks like this. You do not need to change it: most values can be changed in the [Settings page](#settings-page).
 
 ```json
 {
@@ -186,7 +186,6 @@ The file `appsettings.json` looks like this. Some values are different from the 
     "AutoDiscoverMulticastGroup": "224.0.0.100",
     "AutoDiscoverPort": 5478,
     "AutoDiscoverFreq": 5,
-    "UseSecureConnection": true,
     "CertificateIssuerName": "dilan.ServiceDiscovery",
     "UseCertificateFile": false,
     "CertificateFilePath": "dilan.serviceDiscovery.pfx",
@@ -209,7 +208,7 @@ The gRPC server and the Blazor web use the same certificate, configured in `Serv
 
 | Option | Meaning |
 |---|---|
-| `UseSecureConnection` | gRPC over TLS. If the certificate cannot be loaded the server fails to start. |
+| `UseSecureConnection` | gRPC over TLS. If you do not write it, the web server decides it in its first start: on if it finds your certificate, off otherwise. Later it only changes if you change it. |
 | `UseCertificateFile` | `true`: load a pfx file. `false`: search the Personal store (CurrentUser and LocalMachine). |
 | `CertificateFilePath` | Path of the pfx. If empty, `CertificateIssuerName` + `.pfx`. |
 | `UseCertificateFilePassword` | Password of the pfx. |
@@ -217,6 +216,10 @@ The gRPC server and the Blazor web use the same certificate, configured in `Serv
 
 Only RSA certificates are supported, and the gRPC server needs the private key to be exportable.
 The web always uses https unless `HttpsPort` is `0`.
+
+If there is no certificate in the store, the web server creates its own (`web-settings/generated.pfx`), so it always starts. Browsers
+show a warning and clients reject it: add yours in the [Settings page](#settings-page), where you can also upload the pfx. A
+certificate that is configured but cannot be used (missing file, wrong password, expired) is an error, and the server does not start.
 
 Create a self-signed certificate (no administrator needed):
 
@@ -250,10 +253,12 @@ The library is netstandard 2.0. On .NET Framework the client uses the native Grp
 ### Authentication (optional)
 
 - **gRPC**: set `ServiceConfigurationOptions:ApiKey` in the server and `ApiKey` in `ClientConfigurationOptions`. Use it with `UseSecureConnection`.
-- **Web**: set `WebAuthentication:UserName` and `WebAuthentication:Password` to require a login.
+- **Web**: the first time, it asks you to create the user or to continue without login. From another machine it also asks for the code
+  written in the server log. You can also set `WebAuthentication:UserName` and `WebAuthentication:Password`, and then it does not ask.
 
-Both are disabled while empty, and the server warns about it when it starts. Without a web login everybody can see the
-services, but only the server machine (or who has the code written in the log) can change them.
+The server warns when it starts if one of them is disabled. Without a web login everybody can see the
+services, but only the server machine (or who has the code written in the log) can change them. To install it automatically without login,
+set `WebAuthentication:SetupDone` to `true`.
 
 More options of `ServiceConfigurationOptions`, only in the configuration files or environment variables:
 
@@ -281,10 +286,10 @@ The web has a **Settings** page, with a picture of each option, in three parts:
 
 - **gRPC server**: what the services use. Api key, registration times, auto discovery, load balancing, gRPC port and TLS.
 - **This web**: the login and the ports for browsers.
-- **Certificate**: the one that both use.
+- **Certificate**: the one that both use. Upload your pfx, or choose one of the server.
 
-They are saved in `web-settings/` next to the application (secrets encrypted, the password hashed), which
-must be kept between deployments.
+They are saved in `web-settings/` next to the application, or in the folder of `SettingsFolder` (secrets encrypted, the password hashed).
+It must be kept between deployments, and only the user of the server should be able to read it: it also has the uploaded certificate.
 
 - Priority: environment variables and command line, then the Settings page, then the configuration files.
 - Ports, TLS and certificate apply after a restart. If the server cannot start with them, they are ignored.
@@ -443,19 +448,18 @@ Clients publish `service_discovery.client.connected` (1 or 0), `service_discover
 
 New to Docker? Follow the step by step guide in [HowToDocker.md](HowToDocker.md).
 
-Create the certificate as above, write `CERT_PASSWORD=yourpassword` in a `.env` file next to `docker-compose.yml` and run:
+There is nothing to configure before. Run this, open the web and create the user with the code of `docker logs discovery`:
 
 ```powershell
-docker compose pull
-docker compose up -d
+docker run -d --name discovery --restart unless-stopped -p 5294:5294 -p 5295:5295 -p 6000:6000 -v discovery:/data ghcr.io/dilandau2001/dilan-servicediscovery
 ```
 
 It uses the published image, [`ghcr.io/dilandau2001/dilan-servicediscovery`](https://github.com/dilandau2001/Dilan.ServiceDiscovery/pkgs/container/dilan-servicediscovery).
 It is built again every month with the security fixes of Linux and .NET. To build your own, use `docker compose up --build -d`.
 
-The file also needs `API_KEY`, `WEB_USER` and `WEB_PASSWORD`, and optionally `METRICS_TOKEN`.
+With `docker compose up -d` you get the same. Optionally, a `.env` file can fix the api key, the login and the token of the metrics.
 
-Web: https://localhost:5295, gRPC: port 6000. Auto discovery (multicast) is disabled in Docker, so clients must set `DiscoveryServerHost`.
+Web: https://localhost:5295, gRPC: port 6000. The settings are kept in the volume. Auto discovery (multicast) does not leave the Docker network, so clients must set `DiscoveryServerHost`.
 Any option can be overridden with environment variables such as `ServiceConfigurationOptions__Port`.
 
 ### Performance

@@ -31,6 +31,14 @@
     <Compile Include="..\..\Src\BlazorServer\Data\RuntimeSecurity.cs" Link="Web\RuntimeSecurity.cs" />
     <Compile Include="..\..\Src\BlazorServer\Data\SettingsStore.cs" Link="Web\SettingsStore.cs" />
     <Compile Include="..\..\Src\BlazorServer\Data\SettingsKeys.cs" Link="Web\SettingsKeys.cs" />
+    <Compile Include="..\..\Src\BlazorServer\Data\NetworkSettings.cs" Link="Web\NetworkSettings.cs" />
+    <Compile Include="..\..\Src\BlazorServer\Data\ServerCertificate.cs" Link="Web\ServerCertificate.cs" />
+    <Compile Include="..\..\Src\BlazorServer\Data\WebAuthentication.cs" Link="Web\WebAuthentication.cs" />
+    <!-- The web project has them by default. -->
+    <Using Include="Microsoft.AspNetCore.Builder" />
+    <Using Include="Microsoft.AspNetCore.Http" />
+    <Using Include="Microsoft.Extensions.Configuration" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
   </ItemGroup>
 
   <!-- Code shown in the manual of the web: compiled here so it cannot become outdated. -->

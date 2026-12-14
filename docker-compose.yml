@@ -1,10 +1,10 @@
-# Usage, from this folder:
-#   1. Create the certificate: .\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString)
-#   2. Put its password in a .env file next to this one:  CERT_PASSWORD=yourpassword
-#      and the secrets that protect the server:  API_KEY=...  WEB_USER=...  WEB_PASSWORD=...
-#      Optional, only to read /metrics from Prometheus:  METRICS_TOKEN=...
-#   3. docker compose pull, and docker compose up -d     (published image)
-#      or docker compose up --build -d                   (your own code)
+# Usage, from this folder:  docker compose up -d
+# Nothing to configure before: open https://localhost:5295, create the user with the code of "docker compose logs",
+# and change everything else in the web. To build your own code: docker compose up --build -d
+#
+# Optional, to fix some values without the web, in a .env file next to this one. The web shows them as locked:
+#   API_KEY=...  WEB_USER=...  WEB_PASSWORD=...  METRICS_TOKEN=...  VERSION=1.0.4
+# To fix also the certificate, see docker-compose.certificate.yml
 services:
   app:
     image: ghcr.io/dilandau2001/dilan-servicediscovery:${VERSION:-latest}
@@ -16,32 +16,15 @@ services:
       - "5295:5295"   # web https
       - "6000:6000"   # gRPC discovery service
     environment:
-      ServiceConfigurationOptions__UseSecureConnection: "true"
-      ServiceConfigurationOptions__UseCertificateFile: "true"
-      ServiceConfigurationOptions__CertificateFilePath: /certs/server.pfx
-      ServiceConfigurationOptions__UseCertificateFilePassword: ${CERT_PASSWORD:?Set CERT_PASSWORD in a .env file}
-      # Multicast does not cross the Docker network: clients must set DiscoveryServerHost.
-      ServiceConfigurationOptions__EnableAutoDiscover: "false"
-      # Required: in a container the ports are open to the network. An empty value disables the protection (API_KEY=).
-      ServiceConfigurationOptions__ApiKey: ${API_KEY?Set API_KEY in the .env file, clients need the same key}
-      WebAuthentication__UserName: ${WEB_USER?Set WEB_USER in the .env file}
-      WebAuthentication__Password: ${WEB_PASSWORD?Set WEB_PASSWORD in the .env file}
+      # An empty value is the same as not having it.
+      ServiceConfigurationOptions__ApiKey: ${API_KEY:-}
+      WebAuthentication__UserName: ${WEB_USER:-}
+      WebAuthentication__Password: ${WEB_PASSWORD:-}
       Metrics__Token: ${METRICS_TOKEN:-}
-      Logging__LogLevel__Default: Information
-      Logging__LogLevel__Microsoft.AspNetCore: Warning
     volumes:
-      - ${CERT_FILE:-./Src/BlazorServer/dilan.serviceDiscovery.pfx}:/certs/server.pfx:ro
-      - dataprotection:/home/app/.aspnet/DataProtection-Keys
-      - websettings:/app/web-settings
-    healthcheck:
-      # The image has no curl.
-      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5294 && printf 'GET /healthz HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '200 OK' <&3"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 20s
+      # Settings, certificates and sessions.
+      - websettings:/data
     restart: unless-stopped
 
 volumes:
-  dataprotection:
   websettings:

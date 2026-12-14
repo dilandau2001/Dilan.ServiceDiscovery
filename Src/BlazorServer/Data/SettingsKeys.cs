@@ -31,9 +31,19 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         public const string HttpPort = "HttpPort";
         public const string HttpsPort = "HttpsPort";
 
+        /// <summary>
+        /// If gRPC uses TLS when nobody has configured it. Decided in the first start.
+        /// </summary>
+        public const string InitialTls = "InitialTls";
+
         public const string WebUserName = "WebAuthentication:UserName";
         public const string WebPassword = "WebAuthentication:Password";
         public const string WebPasswordHash = "WebAuthentication:PasswordHash";
+
+        /// <summary>
+        /// True when somebody already chose to have a login or not, so the web does not ask again.
+        /// </summary>
+        public const string SetupDone = "WebAuthentication:SetupDone";
 
         /// <summary>
         /// Port and encryption of gRPC.

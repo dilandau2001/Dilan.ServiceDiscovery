@@ -51,7 +51,7 @@ var http = new HttpClient();
 var text = await client.CallService("MyService", s => http.GetStringAsync($"https://{s.ServiceHost}:{s.ServicePort}/"));
 ```
 
-TLS is off by default in the library, and on in the web server. For production set `UseSecureConnection = true` in both sides:
+TLS is off by default. The web server turns it on if it finds your certificate the first time it starts. For production set `UseSecureConnection = true` in both sides:
 the server needs a certificate, and clients validate it.
 
 While the server does not answer, the searches return the instances found before, with `FromCache` set.
