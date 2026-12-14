@@ -208,6 +208,22 @@ docker logs dilansd
 docker rm -f dilansd
 ```
 
+## Advanced: copy the image to another machine without Internet
+
+Save it to a file (about 290 MB):
+
+```powershell
+docker save -o dilansd.tar dilansd
+```
+
+Copy the file, and load it in the other machine:
+
+```powershell
+docker load -i dilansd.tar
+```
+
+The certificate and the passwords are not in the file: that machine needs its own.
+
 ## Advanced: upload the image to Docker Hub
 
 Only needed to run it on another machine. Replace `YOUR_USER`:
@@ -217,11 +233,11 @@ docker login
 ```
 
 ```powershell
-docker tag dilansd YOUR_USER/dilansd:1.0
+docker tag dilansd YOUR_USER/dilansd:1.0.4
 ```
 
 ```powershell
-docker push YOUR_USER/dilansd:1.0
+docker push YOUR_USER/dilansd:1.0.4
 ```
 
 (With an image built by Compose, use the name shown by `docker images` instead of `dilansd`.)
