@@ -67,6 +67,7 @@ OpenTelemetry, `dotnet-counters` or any other tool.
 
 ## Updating from 1.0.3
 
+- Update the server first: the 1.0.3 server does not know `GetService` nor `CallService`. Clients 1.0.3 work with the new server.
 - Calls to the server end after `ClientConfigurationOptions.RequestTimeoutSeconds` (5).
 - While the server does not answer, searches return known instances instead of an error. Set `CacheMaxAgeSeconds = 0` for the previous behavior.
 - The server removes offline instances after `RemoveOfflineAfterSeconds` (3600, 0 keeps them) and accepts up to `MaxInstances` (10000).

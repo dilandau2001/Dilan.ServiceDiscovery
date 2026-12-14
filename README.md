@@ -4,7 +4,7 @@
 
 [![NuGet version (Dilan.GrpcServiceDiscovery.Grpc)](https://img.shields.io/nuget/v/Dilan.GrpcServiceDiscovery.Grpc?style=flat-square)](https://www.nuget.org/packages/Dilan.GrpcServiceDiscovery.Grpc/)
 
-![Code Coverage](https://img.shields.io/badge/Code%20Coverage-86%25-success?style=flat)
+![Code Coverage](https://img.shields.io/badge/Code%20Coverage-89%25-success?style=flat)
 
 This library provides a fast, easy to setup way to implement a discovery service pattern within any .NET solution/project.
 Although there are several other more complex solutions out there that you might have considered, this one of mine have some features you might find matching your problem
@@ -16,6 +16,9 @@ as it matched mine.
 - This library is coded having dependency injection in mind. Most behaviours can be configured and changed by modifying registered items in whatever injection framework you decide to use.
 - This library comes with an auto-discover logic that reduces the number of parameters to be configured.
 - This library supports SSL security and an optional api key.
+- The server can choose the instance to call (load balancing), with nine strategies.
+- Clients keep working while the server does not answer, and avoid the instances they cannot reach.
+- Metrics for Prometheus and a health check.
 - Prepared for Dockerization
 
 
@@ -68,11 +71,16 @@ Easiest way is download the code and compile it. You can also get it from nuget 
 nuget package available
 https://www.nuget.org/packages/Dilan.GrpcServiceDiscovery.Grpc
 
+```powershell
+dotnet add package Dilan.GrpcServiceDiscovery.Grpc
+```
 
 ### The Blazor Server app
 
 See release assets:
 https://github.com/dilandau2001/Dilan.ServiceDiscovery/releases
+
+It needs the ASP.NET Core 10 runtime and a [certificate](#certificates-secure-connection). To run it in Docker, see [HowToDocker.md](HowToDocker.md).
 
 ## Usage
 
@@ -96,6 +104,8 @@ Where
 - options: Where the server option lie.
 - client: multicast client that is used for the autodiscovery feature if configured.
 
+There is another constructor with an `ILoadBalancer`, to choose the instances with your own criterion.
+
 If you are not using dependency injection, and you like default options, you would create an instance and start your discovery server like this:
 
 ```
@@ -111,99 +121,30 @@ If you are not using dependency injection, and you like default options, you wou
 
 ```
 
-Server options are:
+Options of `ServiceConfigurationOptions`:
 
-```
-
-        /// <summary>
-        /// Gets or sets the listening port for the server.
-        /// <remarks>By default is 6000</remarks>
-        /// </summary>
-        public int Port { get; set; } = 6000;
-
-        /// <summary>
-        /// Gets or sets the refresh time passed to clients.
-        /// This is the time the server will communicate the clients they have to refresh its status.
-        /// <remarks>By default is 1 second</remarks>
-        /// </summary>
-        public int RefreshTimeInSeconds { get; set; } = 1;
-
-        /// <summary>
-        /// Gets or sets the time out in seconds.
-        /// This is the time the server will wait for incoming registrations.
-        /// If a client service fails to register in less than this time then the service is configured to offline.
-        /// Note this time should be higher than the refresh time so the clients have plenty of time to even miss a few messages.
-        /// </summary>
-        public int TimeOutInSeconds { get; set; } = 5;
-
-        /// <summary>
-        /// Time in milliseconds for the timer that is checking if there are any service time out.
-        /// </summary>
-        public int TimeOutCheckingTimeMs { get; set; } = 1000;
-
-        /// <summary>
-        /// Enables auto discovery.
-        /// If enabled the server will be sending a multicast messages to the AutoDiscoverMulticastGroup,
-        /// with a frequency in seconds of AutoDiscoverFreq and to the port AutoDiscoverPort.
-        /// Clients can capture this message to retrieve discovery service ip and port.
-        /// </summary>
-        public bool EnableAutoDiscover { get; set; } = true;
-
-        /// <summary>
-        /// Auto discovery multicast group.
-        /// </summary>
-        public string AutoDiscoverMulticastGroup { get; set; } = "224.0.0.100";
-
-        /// <summary>
-        /// Auto discovery multicast port.
-        /// </summary>
-        public int AutoDiscoverPort { get; set; } = 5478;
-
-        /// <summary>
-        /// Auto discovery send data frequency.
-        /// </summary>
-        public int AutoDiscoverFreq { get; set; } = 5;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether [use secure connection].
-        /// If secure connection is true and certificate name is found in the machine.
-        /// </summary>
-        /// <value>
-        ///   <c>true</c> if [use secure connection]; otherwise, <c>false</c>.
-        /// </value>
-        public bool UseSecureConnection { get; set; } = false;
-
-        /// <summary>
-        /// Gets or sets the name of the certificate issuer name.
-        /// </summary>
-        /// <value>
-        /// The name of the certificate issuer name.
-        /// </value>
-        public string CertificateIssuerName { get; set; } = "dilan.ServiceDiscovery";
-
-        /// <summary>
-        /// Gets or sets a value indicating whether [use certificate file].
-        /// If this setting is set to true and UseSecureConnection is true then the Certificate file
-        /// is searched inside the application folder.
-        /// If this setting is false, then the certificate is searched in the Computer certificate repository.
-        /// (In windows the Manage Workstation Certificates)
-        /// </summary>
-        /// <value>
-        ///   <c>true</c> if [user certificate file]; otherwise, <c>false</c>.
-        /// </value>
-        public bool UseCertificateFile { get; set; } = false;
-
-        /// <summary>
-        /// Gets or sets the use certificate file password.
-        /// When UseCertificateFile is used, in order to open the certificate file name.pfx you need
-        /// to pass the password in order to get the private key.
-        /// </summary>
-        /// <value>
-        /// The use certificate file password.
-        /// </value>
-        public string UseCertificateFilePassword { get; set; } = string.Empty;
-
-```
+| Option | Default | Meaning |
+|---|---|---|
+| `Port` | `6000` | gRPC port. |
+| `RefreshTimeInSeconds` | `1` | How often clients register again. |
+| `TimeOutInSeconds` | `5` | Without news for this long, an instance is offline. Use at least three times the refresh time. |
+| `TimeOutCheckingTimeMs` | `1000` | How often the time out is checked. |
+| `RemoveOfflineAfterSeconds` | `3600` | Offline instances are removed after this time. `0` keeps them. |
+| `MaxInstances` | `10000` | More registrations are rejected. |
+| `EnableAutoDiscover` | `true` | Announces the server in the local network by multicast. |
+| `AutoDiscoverMulticastGroup` | `224.0.0.100` | Multicast group of the announcements. |
+| `AutoDiscoverPort` | `5478` | Multicast port (UDP). |
+| `AutoDiscoverFreq` | `5` | Seconds between announcements. |
+| `UseSecureConnection` | `false` | gRPC over TLS. See [Certificates](#certificates-secure-connection). |
+| `UseCertificateFile` | `false` | `true` reads a pfx file, `false` searches the certificate stores. |
+| `CertificateIssuerName` | `dilan.ServiceDiscovery` | Certificate to search in the stores. |
+| `CertificateFilePath` | empty | Path of the pfx. |
+| `UseCertificateFilePassword` | empty | Password of the pfx. |
+| `ApiKey` | empty | Key required to the clients. Empty disables it. |
+| `PreviousApiKey` | empty | Also accepted, to change the key without stopping anything. |
+| `ServiceApiKeys` | empty | Keys of specific services, by name. |
+| `LoadBalancingStrategy` | `RoundRobin` | How `GetService` chooses. See [Load balancing](#load-balancing). |
+| `LoadBalancingOverrides` | empty | Strategy of specific services, by name. |
 
 If you use the BlazorServer server, this is done for you.
 
@@ -213,16 +154,17 @@ The BlazorServer is a Blazor application that provide a nice front end of the se
 As it is based in a Blazor application it can be run in several ways:
 - You can deploy it in a Docker container.
 - You can run it as dot net application by using dot net run.
-- You can run it as console (but you have to do it as administrator)
+- You can run it as console. Only with a certificate of the machine store you may need to do it as administrator, to read its private key.
 - You can run it within visual studio.
-- You can deploy it as a web app inside a IISS server.
 - You can run the published executable
+
+It is not prepared for IIS: the gRPC service needs a port of its own, which IIS would not open.
 
 Service configuration is read from app settings and can be manually modified to match your needs.
 
-Current settings look like this:
+The file `appsettings.json` looks like this. Some values are different from the defaults of the library, for example TLS is enabled:
 
-```
+```json
 {
   "Logging": {
     "LogLevel": {
@@ -231,24 +173,34 @@ Current settings look like this:
     }
   },
   "AllowedHosts": "*",
+  "HttpPort": 5294,
+  "HttpsPort": 5295,
   "ServiceConfigurationOptions": {
     "Port": 6000,
-    "RefreshTimeInSeconds": 2,
-    "TimeOutInSeconds": 5,
-    "TimeOutCheckingTimeMs": 1000
+    "RefreshTimeInSeconds": 3,
+    "TimeOutInSeconds": 10,
+    "TimeOutCheckingTimeMs": 1000,
+    "RemoveOfflineAfterSeconds": 3600,
+    "MaxInstances": 10000,
+    "EnableAutoDiscover": true,
+    "AutoDiscoverMulticastGroup": "224.0.0.100",
+    "AutoDiscoverPort": 5478,
+    "AutoDiscoverFreq": 5,
+    "UseSecureConnection": true,
+    "CertificateIssuerName": "dilan.ServiceDiscovery",
+    "UseCertificateFile": false,
+    "CertificateFilePath": "dilan.serviceDiscovery.pfx",
+    "UseCertificateFilePassword": "",
+    "ApiKey": ""
   },
-  "Kestrel": {
-    "Endpoints": {
-      "Http": {
-        "Url": "http://localhost:5294"
-      },
-      "Https": {
-        "Url": "https://localhost:5295"
-      }
-    }
+  "WebAuthentication": {
+    "UserName": "",
+    "Password": ""
+  },
+  "Metrics": {
+    "Token": ""
   }
 }
-
 ```
 
 ### Certificates (secure connection)
@@ -542,92 +494,38 @@ If you are not using dependency injection, and you like default options, you wou
         var client = new ServiceDiscoveryClient(
             new ConsoleLogger<ServiceDiscoveryClient>(),
             options,
-            new MulticastClient(new ConsoleLogger<MulticastClient>),
+            new MulticastClient(new ConsoleLogger<MulticastClient>()),
             new List<IMetadataProvider>{new SystemInfoMetadataProvider()});
 
-        client.Start();
+        await client.Start();
 
 ```
 
 
-Client options are the following:
+Options of `ClientConfigurationOptions`:
 
-```
-        /// <summary>
-        /// Gets or sets the listening port for the server.
-        /// The client will used to make calls to.
-        /// <remarks>By default is 6000</remarks>
-        /// </summary>
-        public int Port { get; set; } = 6000;
+| Option | Default | Meaning |
+|---|---|---|
+| `DiscoveryServerHost` | empty | Name or ip of the server. Empty uses auto discovery. |
+| `Port` | `6000` | gRPC port of the server. |
+| `ServiceName` | `ServiceName` | Name to register. |
+| `ServiceAddress` | ip of this machine | Address given to the callers. Set it in containers or with several network cards. |
+| `CallbackPort` | `6001` | Port where this service listens. |
+| `Scope` | empty | Group or environment of this service. |
+| `AutoDiscoverMulticastGroup` | `224.0.0.100` | The same as in the server. |
+| `AutoDiscoverPort` | `5478` | The same as in the server. |
+| `UseSecureConnection` | `false` | TLS. The same as in the server. |
+| `AllowInvalidCertificates` | `false` | Accepts any certificate. Only for tests: somebody could impersonate the server. |
+| `ApiKey` | empty | Key of the server, if it requires one. |
+| `Weight` | `1` | Capacity of this instance, from 1 to 10000. See [Load balancing](#load-balancing). |
+| `RequestTimeoutSeconds` | `5` | Maximum time of each call to the server. |
+| `CacheMaxAgeSeconds` | `3600` | Age of the known instances used while the server does not answer. `0` disables it. |
+| `UnreachableSeconds` | `10` | Time without using an instance after a connection failure. It doubles if it fails again. |
+| `MaxAttempts` | `3` | Instances that `CallService` tries. |
+| `TestConnection` | `false` | Checks the connection before `GetService` returns an instance. |
+| `TestConnectionTimeoutMs` | `1000` | Maximum time of that check. |
 
-        /// <summary>
-        /// Host name of ip of discovery server service.
-        /// Client will used to make calls to it.
-        /// If empty, then auto discover will be used automatically.
-        /// </summary>
-        public string DiscoveryServerHost { get; set; }
-
-        /// <summary>
-        /// Service address. This address is send to the discovery server as callback address.
-        /// This is the address we are registering in the service discovery as telling others how to reach me.
-        /// </summary>
-        public string ServiceAddress { get; set; }
-
-        /// <summary>
-        /// Gets or sets the name of the service this client will register in the discovery server.
-        /// </summary>
-        public string ServiceName { get; set; } = "ServiceName";
-
-        /// <summary>
-        /// Gets or sets the port this service is listening to requests.
-        /// </summary>
-        public int CallbackPort { get; set; } = 6001;
-
-        /// <summary>
-        /// Auto discovery multicast group.
-        /// If DiscoveryServerHost is empty. Then auto discovery is used.
-        /// The client subscribes to this multicast group waiting for specific broadcasts coming from the server side.
-        /// </summary>
-        public string AutoDiscoverMulticastGroup { get; set; } = "224.0.0.100";
-
-        /// <summary>
-        /// Auto discovery multicast port.
-        /// The client waits for messages coming from the server in this port, only if auto discovery is enabled.
-        /// (See DiscoveryServerHost)
-        /// </summary>
-        public int AutoDiscoverPort { get; set; } = 5478;
-
-        /// <summary>
-        /// Default client scope. Similar to a tag, domain, or environment where this client is under.
-        /// It allows you to group this client as part of a set of clients of different services.
-        /// </summary>
-        public string Scope { get; set; } = string.Empty;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether [use secure connection].
-        /// If secure connection is true and certificate name is found in the machine.
-        /// </summary>
-        /// <value>
-        ///   <c>true</c> if [use secure connection]; otherwise, <c>false</c>.
-        /// </value>
-        public bool UseSecureConnection { get; set; } = false;
-
-        /// <summary>
-        /// Gets or sets a value indicating whether [allow invalid certificates] is enabled.
-        /// If enabled, invalid certificates like self-signed or untrusted certificates will be accepted.
-        /// By using an untrusted invalid certificate you are encrypting the communication from end 2 end
-        /// but you will be not safe against a man in the middle attack.
-        /// </summary>
-        /// <value>
-        ///   <c>true</c> if [allow invalid certificates]; otherwise, <c>false</c>.
-        /// </value>
-        /// <remarks>Configuring the SSL communication is always a difficult task.
-        /// You need to create a proper certificate for the server part.
-        /// As a rule of thumb the issuer name usually matches the machine name, or dns of the server machine, where the server is running,
-        /// and the client should reach it using this dns and not the ip. Also the certification provider authority should be trusted by the client.
-        /// For Self-signed certificates you could achieve this trust by adding server certificate to the Trusted authorities in the client side.</remarks>
-        public bool AllowInvalidCertificates { get; set; } = false;
-```
+With TLS, connect with a name or ip included in the certificate, and trust a self-signed one in the machine of the client.
 
 ## API
 
@@ -641,10 +539,13 @@ https://localhost:5295/
 
 ```
 
-Default page show a Services tab where all registered services are shown. 
-You will be able to sort, find and enable/disable services from this page. Enabling and disabling services is done in runtime.
-The page automaticaly refreses on every change.
+The web has four pages:
 
+- **Dashboard**: summary of the instances and their health.
+- **Services**: all the registered instances in real time. You can sort, find, and enable or disable them while the server runs.
+- **[Settings](#settings-page)** and **[Manual](#the-manual-in-the-web)**.
+
+It also publishes `/healthz` and `/metrics`. See [Metrics and health](#metrics-and-health).
 
 ## Contributing
 
@@ -656,9 +557,9 @@ PRs accepted and I will be really greatfull for them.
 There are several things I haven't addressed yet.
 - Evaluate update of Grpc.Core.
 - Evaluate options to support high availability.
-- Evaluate Dashboard, History.
+- Evaluate History.
 
 
 ## License
 
-[MIT © Guillermo Alías](../LICENSE)
+[MIT © Guillermo Alías](LICENSE.txt)
