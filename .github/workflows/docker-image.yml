@@ -1,0 +1,81 @@
+name: Docker image
+
+# Publishes the web server in ghcr.io: with each release, and once a month again to include the security fixes of
+# Linux and .NET. By hand, for the version you choose.
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '30 5 15 * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release to publish, for example 1.0.4. Empty for the latest one.
+        required: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency: docker-image
+
+env:
+  IMAGE: ghcr.io/dilandau2001/dilan-servicediscovery
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    if: github.repository == 'dilandau2001/Dilan.ServiceDiscovery' && !github.event.release.prerelease
+    steps:
+    - name: Choose Version
+      id: version
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REQUESTED: ${{ github.event.release.tag_name || inputs.version }}
+      run: |
+        latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+        version=${REQUESTED:-$latest}
+        [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Not a version: $version"; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        echo "latest=$latest" >> "$GITHUB_OUTPUT"
+
+    - name: Checkout
+      uses: actions/checkout@v7
+      with:
+        ref: refs/tags/${{ steps.version.outputs.version }}
+        persist-credentials: false
+
+    - name: Build
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        docker build --pull -t "$IMAGE:$VERSION" \
+          --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+          --label "org.opencontainers.image.description=Service discovery server for .NET, based on gRPC, with its web" \
+          --label "org.opencontainers.image.licenses=MIT" \
+          --label "org.opencontainers.image.version=$VERSION" \
+          --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" .
+
+    - name: Test
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+      run: |
+        docker run -d --name test -p 5294:5294 -e HttpsPort=0 \
+          -e ServiceConfigurationOptions__UseSecureConnection=false \
+          -e ServiceConfigurationOptions__EnableAutoDiscover=false "$IMAGE:$VERSION"
+        curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:5294/healthz || { docker logs test; exit 1; }
+        docker rm -f test
+
+    - name: Publish
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ steps.version.outputs.version }}
+        LATEST: ${{ steps.version.outputs.latest }}
+      run: |
+        echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        docker push "$IMAGE:$VERSION"
+        if [ "$VERSION" = "$LATEST" ]; then
+          docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+        fi
+        docker logout ghcr.io

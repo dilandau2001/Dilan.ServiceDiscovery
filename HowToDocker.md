@@ -12,7 +12,7 @@ This guide assumes you have never done it before. The commands are for **Windows
 | **Docker Compose** | Reads `docker-compose.yml` and does all the work with one command. |
 | **Registry** | A website that stores images (for example Docker Hub). You only need it to run the image on another machine. |
 
-Building an image stores it **directly** in your Docker Desktop. There is no upload step.
+The image of each version is published in `ghcr.io/dilandau2001/dilan-servicediscovery`, so you do not need to build it.
 
 ## What you need
 
@@ -60,14 +60,21 @@ WEB_PASSWORD=another-secret
 
 Never commit `.env` or the `.pfx` file to git. Both are already ignored.
 
-## Step 3. Build and start
+## Step 3. Download and start
 
 ```powershell
-docker compose up --build -d
+docker compose pull
 ```
 
-This single command builds the image, creates the container and starts it. `-d` leaves it running in the background.
-The first time takes a few minutes.
+```powershell
+docker compose up -d
+```
+
+The first command downloads the image (about 110 MB). The second one creates the container and starts it. `-d` leaves it running
+in the background.
+
+- It uses the latest version. For a specific one, add for example `VERSION=1.0.4` to `.env`.
+- If you change the code, build your own image instead: `docker compose up --build -d`. The first time takes a few minutes.
 
 ## Step 4. Check that it is alive
 
@@ -122,7 +129,10 @@ Your settings are kept in a volume, so they survive when the container is recrea
 |---|---|
 | Stop the server (keep settings) | `docker compose down` |
 | Start it again | `docker compose up -d` |
-| Apply changes in the code, `docker-compose.yml` or the certificate | `docker compose up --build -d` |
+| Update to the latest version | `docker compose pull`, and `docker compose up -d` |
+| Apply changes in `docker-compose.yml` or `.env` | `docker compose up -d` |
+| Apply a new certificate | `docker compose up -d --force-recreate` |
+| Apply changes in the code | `docker compose up --build -d` |
 | See the logs live (Ctrl+C to leave) | `docker compose logs -f` |
 | **Delete the saved settings** and stop | `docker compose down -v` |
 
@@ -224,9 +234,9 @@ docker load -i dilansd.tar
 
 The certificate and the passwords are not in the file: that machine needs its own.
 
-## Advanced: upload the image to Docker Hub
+## Advanced: upload your own image to Docker Hub
 
-Only needed to run it on another machine. Replace `YOUR_USER`:
+Only needed if you change the code and want to run it on another machine. Replace `YOUR_USER`:
 
 ```powershell
 docker login
