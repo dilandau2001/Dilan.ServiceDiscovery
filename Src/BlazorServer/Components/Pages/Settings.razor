@@ -63,7 +63,7 @@
             <h2>Unlock the settings <a class="learn" href="manual#access" aria-label="Manual: Unlock the settings">Manual</a></h2>
             <p class="help">
                 There is no web login, so settings can only be changed from the server machine. From another machine,
-                type the code written in the server log when it started (in Docker: <code>docker compose logs</code>).
+                type the code written in the server log when it started (in Docker: <code>docker logs</code> and the name of the container).
             </p>
             <div class="illustrations">
                 <Illustration Name="unlock" />
@@ -380,17 +380,17 @@
                 Read when the server starts: <strong>restart it after saving</strong>.
             </p>
             <p>
-                Now: <strong>@(Server.SavedNetwork.NeedsCertificate ? "needed" : "not needed, TLS and HTTPS are off")</strong>
+                Now: <strong>@CertificateState()</strong>
             </p>
-            <EditForm Model="Certificate" FormName="certificate" OnValidSubmit="SaveCertificate">
+            <EditForm Model="Certificate" FormName="certificate" OnValidSubmit="SaveCertificate" enctype="multipart/form-data">
                 <DataAnnotationsValidator />
                 <ValidationSummary />
                 <div class="field">
                     <label for="source">Certificate comes from</label>
                     <InputSelect id="source" class="input" @bind-Value="Certificate!.FromFile" disabled="@Locked(SettingsKeys.UseCertificateFile)">
                         @* Blazor does not mark the selected option by itself when the options are constant. *@
-                        <option value="false" selected="@(!Certificate.FromFile)">Windows certificate store</option>
-                        <option value="true" selected="@Certificate.FromFile">A pfx file</option>
+                        <option value="false" selected="@(!Certificate.FromFile)">@(OperatingSystem.IsWindows() ? "Windows certificate store" : "Certificate store of the server")</option>
+                        <option value="true" selected="@Certificate.FromFile">A pfx file, uploaded here or already in the server</option>
                     </InputSelect>
                 </div>
 
@@ -409,7 +409,10 @@
                                 <option value="@certificate"></option>
                             }
                         </datalist>
-                        <span class="help">Searched in the Personal store of the server user and of the machine.</span>
+                        <span class="help">
+                            Searched in the Personal store of the server user and of the machine. Leave it empty to use
+                            the one created by the server.
+                        </span>
                     </div>
                 </div>
 
@@ -419,7 +422,12 @@
                     </div>
                     <div class="fields">
                         <div class="field">
-                            <label for="path">Path of the pfx</label>
+                            <label for="upload">Upload a pfx</label>
+                            <input id="upload" name="Certificate.Upload" type="file" accept=".pfx,.p12" class="input" disabled="@UploadLocked" />
+                            <span class="help">It is kept in the server, with the settings. Write also its password.</span>
+                        </div>
+                        <div class="field">
+                            <label for="path">Or a path in the server</label>
                             <InputText id="path" class="input" @bind-Value="Certificate!.Path" readonly="@Locked(SettingsKeys.CertificatePath)" />
                             <span class="help">A path in the server. Relative paths start at the application folder.</span>
                             <Illustration Name="pfx-path" />
@@ -428,7 +436,7 @@
                             <label for="certpassword">Password of the pfx</label>
                             <InputText id="certpassword" type="password" class="input" @bind-Value="Certificate!.Password"
                                        readonly="@Locked(SettingsKeys.CertificatePassword)" autocomplete="new-password" />
-                            <span class="help">Leave empty to keep the current one.</span>
+                            <span class="help">Without a new file, leave it empty to keep the current one.</span>
                             <Illustration Name="pfx-password" />
                         </div>
                     </div>
@@ -458,6 +466,9 @@
     private const string GrpcSection = "grpc";
     private const string WebSection = "web";
     private const string CertificateSection = "certificate";
+
+    // A pfx has a few kilobytes.
+    private const long MaxCertificateSize = 1024 * 1024;
 
     /// <summary>
     /// Kind of settings to show, the ones of gRPC if empty or unknown.
@@ -504,6 +515,7 @@
         {
             "login" => "Login saved. The web now asks for it.",
             "login-removed" => "The web no longer asks for a login.",
+            "setup" => "Ready. Services can already register in this server. To protect them, set an api key and encrypt gRPC with your certificate.",
             _ => null
         };
         _canEdit = Access.CanEdit(Http);
@@ -633,34 +645,20 @@
             {
                 [SettingsKeys.WebUserName] = string.Empty,
                 [SettingsKeys.WebPassword] = string.Empty,
-                [SettingsKeys.WebPasswordHash] = string.Empty
+                [SettingsKeys.WebPasswordHash] = string.Empty,
+                [SettingsKeys.SetupDone] = "true"
             });
             await Http.SignOutAsync();
             Navigation.NavigateTo("settings/web?done=login-removed");
             return;
         }
 
-        var user = posted.UserName?.Trim() ?? string.Empty;
-        var password = posted.Password ?? string.Empty;
+        _error = WebAuthenticationOptions.FindProblem(posted.UserName, posted.Password, posted.Repeat);
 
-        if (user.Length == 0 || password.Length < 8)
-        {
-            _error = "Write a user name and a password of 8 or more characters.";
+        if (_error is not null)
             return;
-        }
 
-        if (password != posted.Repeat)
-        {
-            _error = "The two passwords are not the same.";
-            return;
-        }
-
-        await Save(new Dictionary<string, string>
-        {
-            [SettingsKeys.WebUserName] = user,
-            [SettingsKeys.WebPassword] = string.Empty,
-            [SettingsKeys.WebPasswordHash] = WebAuthenticationOptions.Hash(password)
-        });
+        await Save(WebAuthenticationOptions.ToSettings(posted.UserName!, posted.Password!));
 
         // Whoever sets the login stays logged in. The page is loaded again: the antiforgery tokens of this
         // one belong to the previous identity and its forms would be rejected.
@@ -722,21 +720,91 @@
         [SettingsKeys.HttpsPort] = Ports.Https.ToString()
     });
 
-    private void SaveCertificate()
+    // What will be used after a restart.
+    private string CertificateState()
     {
+        var network = Server.SavedNetwork;
+
+        if (!network.NeedsCertificate)
+            return "not needed, TLS and HTTPS are off";
+
+        if (network.FindCertificateProblem() is { } problem)
+            return problem;
+
+        return ServerCertificate.IsMissing(network)
+            ? "one created by the server. Browsers show a warning and clients reject it: add yours"
+            : "yours";
+    }
+
+    private bool UploadLocked =>
+        Locked(SettingsKeys.UseCertificateFile) || Locked(SettingsKeys.CertificatePath) || Locked(SettingsKeys.CertificatePassword);
+
+    private async Task SaveCertificate()
+    {
+        if (!_canEdit)
+            return;
+
+        var reset = Certificate!.Action == "reset";
+        string? uploaded = null;
+
+        if (!reset && Certificate.Upload is { Length: > 0 } file && !UploadLocked)
+        {
+            if (file.Length > MaxCertificateSize)
+            {
+                _error = "Not saved. The file is too big to be a certificate.";
+                return;
+            }
+
+            using var content = new MemoryStream();
+            await file.CopyToAsync(content);
+            uploaded = ServerCertificate.SaveUploaded(Server.Store.Folder, content.ToArray());
+            Certificate.FromFile = true;
+            Certificate.Path = uploaded;
+        }
+
+        // Without this check a wrong name would be noticed only when the clients reject the certificate.
+        if (!reset && !Certificate.FromFile && !string.IsNullOrWhiteSpace(Certificate.StoreName) &&
+            !Locked(SettingsKeys.CertificateName) && !StoreHas(Certificate.StoreName.Trim()))
+        {
+            _error = $"Not saved. No certificate named '{Certificate.StoreName}' was found in the store. " +
+                     "Leave the name empty to use the one created by the server.";
+            return;
+        }
+
         var changes = new Dictionary<string, string>
         {
-            [SettingsKeys.UseCertificateFile] = Certificate!.FromFile.ToString(),
+            [SettingsKeys.UseCertificateFile] = Certificate.FromFile.ToString(),
             [SettingsKeys.CertificateName] = Certificate.StoreName?.Trim() ?? string.Empty,
             [SettingsKeys.CertificatePath] = Certificate.Path?.Trim() ?? string.Empty
         };
 
-        // Empty keeps the current one. It is never sent back in the page.
-        if (!string.IsNullOrEmpty(Certificate.Password))
-            changes[SettingsKeys.CertificatePassword] = Certificate.Password;
+        // Empty keeps the current one, which does not belong to a new file. It is never sent back in the page.
+        if (!string.IsNullOrEmpty(Certificate.Password) || uploaded is not null)
+            changes[SettingsKeys.CertificatePassword] = Certificate.Password ?? string.Empty;
 
         Certificate.Password = null;
         SaveNetwork(Certificate.Action, SettingsKeys.Certificate, changes);
+
+        // Deletes the previous file, or the new one if it was rejected.
+        var current = Server.SavedNetwork.CertificatePath;
+        ServerCertificate.DeleteUploadedExcept(Server.Store.Folder, current);
+
+        if (uploaded is not null)
+            Certificate.Path = current;
+    }
+
+    private static bool StoreHas(string name)
+    {
+        try
+        {
+            using var certificate = CertificateExporter.FindCertificate(name);
+            return certificate is not null;
+        }
+        catch (InvalidOperationException)
+        {
+            // It exists but cannot be used. The check done before saving says why.
+            return true;
+        }
     }
 
     /// <summary>
@@ -756,8 +824,12 @@
             changes.Clear();
 
         // The ports this server is listening on are busy because of itself.
-        var problem = NetworkSettings.From(Server.Store.Preview(keys, changes))
-            .FindProblem(Started.Network.HttpPort, Started.Network.HttpsPort, Started.Network.GrpcPort);
+        var preview = NetworkSettings.From(Server.Store.Preview(keys, changes));
+        var problem = preview.FindProblem(Started.Network.HttpPort, Started.Network.HttpsPort, Started.Network.GrpcPort);
+
+        // Also checked when nothing uses it yet, so it can be added before turning TLS on.
+        if (problem is null && keys == SettingsKeys.Certificate && !reset)
+            problem = preview.FindCertificateProblem();
 
         if (problem is not null)
         {
@@ -795,7 +867,17 @@
             Ports = new PortsModel { Http = saved.HttpPort, Https = saved.HttpsPort };
 
         if (again || Certificate is null)
-            Certificate = new CertificateModel { FromFile = saved.UseCertificateFile, StoreName = saved.CertificateName, Path = saved.CertificatePath };
+        {
+            // Without any certificate, the form is ready to upload one.
+            var missing = saved.FindCertificateProblem() is null && ServerCertificate.IsMissing(saved) && !Locked(SettingsKeys.UseCertificateFile);
+
+            Certificate = new CertificateModel
+            {
+                FromFile = saved.UseCertificateFile || missing,
+                StoreName = saved.CertificateName,
+                Path = missing ? null : saved.CertificatePath
+            };
+        }
     }
 
     private bool Locked(string key) => Server.Store.IsLocked(key);
@@ -945,6 +1027,8 @@
         public string? StoreName { get; set; }
 
         public string? Path { get; set; }
+
+        public IFormFile? Upload { get; set; }
 
         public string? Password { get; set; }
 

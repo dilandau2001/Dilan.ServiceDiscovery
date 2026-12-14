@@ -3,6 +3,9 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Components.Endpoints;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
@@ -31,6 +34,16 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         public string PasswordHash { get; set; } = string.Empty;
 
         /// <summary>
+        /// True when somebody already chose to have a login or not.
+        /// </summary>
+        public bool SetupDone { get; set; }
+
+        /// <summary>
+        /// True until somebody creates the user or chooses to continue without it.
+        /// </summary>
+        public bool SetupPending => !Enabled && !SetupDone;
+
+        /// <summary>
         /// True when there is a user name and a password.
         /// </summary>
         public bool Enabled => !string.IsNullOrEmpty(UserName) &&
@@ -56,6 +69,7 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
             UserName = other.UserName ?? string.Empty;
             Password = other.Password ?? string.Empty;
             PasswordHash = other.PasswordHash ?? string.Empty;
+            SetupDone = other.SetupDone;
         }
 
         /// <summary>
@@ -84,6 +98,28 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
 
             return userMatches && passwordMatches;
         }
+
+        /// <summary>
+        /// Returns why a new user cannot be created, or null if it can.
+        /// </summary>
+        public static string? FindProblem(string? userName, string? password, string? repeated)
+        {
+            if (string.IsNullOrWhiteSpace(userName) || userName.Length > 100 || password is not { Length: >= 8 and <= 200 })
+                return "Write a user name and a password of 8 or more characters.";
+
+            return password == repeated ? null : "The two passwords are not the same.";
+        }
+
+        /// <summary>
+        /// Values to save for a user.
+        /// </summary>
+        public static Dictionary<string, string> ToSettings(string userName, string password) => new()
+        {
+            [SettingsKeys.WebUserName] = userName.Trim(),
+            [SettingsKeys.WebPassword] = string.Empty,
+            [SettingsKeys.WebPasswordHash] = Hash(password),
+            [SettingsKeys.SetupDone] = "true"
+        };
 
         /// <summary>
         /// Creates the value to store instead of a password.
@@ -120,7 +156,9 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
         /// </summary>
         /// <param name="builder">Application builder.</param>
         /// <param name="options">Login options.</param>
-        public static void AddWebAuthentication(this WebApplicationBuilder builder, WebAuthenticationOptions options)
+        /// <param name="keyFolder">Where to keep the keys of the sessions, null for the default of ASP.NET Core.</param>
+        public static void AddWebAuthentication(
+            this WebApplicationBuilder builder, WebAuthenticationOptions options, string? keyFolder = null)
         {
             // Half configured would silently leave the web open.
             if (string.IsNullOrEmpty(options.UserName) != string.IsNullOrEmpty(options.Password + options.PasswordHash))
@@ -129,6 +167,19 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
             }
 
             builder.Services.AddSingleton(options);
+
+            // In a container the default folder is lost with it, and everybody would have to log in again.
+            if (keyFolder != null)
+            {
+                var protection = builder.Services.AddDataProtection()
+                    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(keyFolder, "session-keys")))
+                    .SetApplicationName("Dilan.ServiceDiscovery.Web");
+
+                if (OperatingSystem.IsWindows())
+                {
+                    protection.ProtectKeysWithDpapi();
+                }
+            }
 
             builder.Services
                 .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -162,6 +213,28 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
                 CookieAuthenticationDefaults.AuthenticationScheme);
 
             return context.SignInAsync(new ClaimsPrincipal(identity));
+        }
+
+        /// <summary>
+        /// Sends the visitors to the page that creates the user until it is done. The pages that can be read without
+        /// logging in, such as the manual, keep working.
+        /// </summary>
+        public static void UseFirstSetup(this WebApplication app, WebAuthenticationOptions options)
+        {
+            app.Use((context, next) =>
+            {
+                var metadata = context.GetEndpoint()?.Metadata;
+
+                if (options.SetupPending &&
+                    metadata?.GetMetadata<ComponentTypeMetadata>() != null &&
+                    metadata.GetMetadata<IAllowAnonymous>() == null)
+                {
+                    context.Response.Redirect("/setup");
+                    return Task.CompletedTask;
+                }
+
+                return next(context);
+            });
         }
 
         /// <summary>

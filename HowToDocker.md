@@ -2,6 +2,15 @@
 
 This guide assumes you have never done it before. The commands are for **Windows PowerShell**.
 
+## The short version
+
+```powershell
+docker run -d --name discovery --restart unless-stopped -p 5294:5294 -p 5295:5295 -p 6000:6000 -v discovery:/data ghcr.io/dilandau2001/dilan-servicediscovery
+```
+
+Open <https://localhost:5295>, type the code shown by `docker logs discovery`, and create your user. That is all: the rest is
+configured in the web. The steps below explain it.
+
 ## Words you will see
 
 | Word | Meaning |
@@ -9,143 +18,153 @@ This guide assumes you have never done it before. The commands are for **Windows
 | **Image** | A packaged copy of the server, ready to run. Like an installer that is already installed. |
 | **Container** | A running copy of an image. You can start, stop and delete it. |
 | **Volume** | A folder managed by Docker that survives when the container is deleted. Here it keeps your settings. |
-| **Docker Compose** | Reads `docker-compose.yml` and does all the work with one command. |
-| **Registry** | A website that stores images (for example Docker Hub). You only need it to run the image on another machine. |
+| **Registry** | A website that stores images. The one of this project is `ghcr.io/dilandau2001/dilan-servicediscovery`. |
 
-The image of each version is published in `ghcr.io/dilandau2001/dilan-servicediscovery`, so you do not need to build it.
+The image has no passwords nor certificates inside. Each installation has its own.
 
 ## What you need
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/), **open and running**.
-- This repository on your computer.
-- The [.NET 10 SDK](https://dotnet.microsoft.com/download), only for the test client of step 6.
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/), **open and running**. Nothing else.
+- Ports **5294**, **5295** and **6000** free: close the server if you are running it outside Docker.
 
-Open PowerShell **in the root folder of the repository** (the one with `docker-compose.yml`). Run every command from there.
+## Step 1. Start it
 
-Ports **5294**, **5295** and **6000** must be free: close the server if you are running it outside Docker.
+Run the command of the short version. The first time it downloads the image (about 110 MB).
 
-## Step 1. Create the certificate (only once)
+| Part | What it does |
+|---|---|
+| `-d` | Leaves it running in the background. |
+| `--name discovery` | The name of the container, used by the other commands. |
+| `--restart unless-stopped` | Starts it again with Docker, until you stop it. |
+| `-p 5294:5294 -p 5295:5295 -p 6000:6000` | Opens the ports: web, encrypted web and services. |
+| `-v discovery:/data` | Keeps the settings in a volume. **Do not leave it out**: without it you lose them when you update. |
 
-The server uses a certificate to encrypt the communication. If you already have
-`Src\BlazorServer\dilan.serviceDiscovery.pfx` and you know its password, **skip this step**: running it again replaces the file.
-
-```powershell
-.\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString) -Trust
-```
-
-- Type a password and press Enter. Use letters and numbers, and remember it.
-- Windows asks if you want to trust the certificate. Say **Yes**.
-- If other computers will connect, add their way of reaching this one with `-ExtraDnsNames` or `-ExtraIpAddresses`.
-
-## Step 2. Tell Docker the passwords (only once)
-
-Create a file called `.env` next to `docker-compose.yml`:
+## Step 2. Check that it is alive
 
 ```powershell
-notepad .env
-```
-
-Write these lines, with your own values, and save:
-
-```
-CERT_PASSWORD=yourpassword
-API_KEY=a-long-secret-for-clients
-WEB_USER=admin
-WEB_PASSWORD=another-secret
-```
-
-- `CERT_PASSWORD` is the one of step 1.
-- `API_KEY`: the services need it to register. `WEB_USER` and `WEB_PASSWORD`: to enter the web.
-- They are required because the ports are open to your network. To leave one of the protections out, write it empty (`API_KEY=`).
-
-Never commit `.env` or the `.pfx` file to git. Both are already ignored.
-
-## Step 3. Download and start
-
-```powershell
-docker compose pull
-```
-
-```powershell
-docker compose up -d
-```
-
-The first command downloads the image (about 110 MB). The second one creates the container and starts it. `-d` leaves it running
-in the background.
-
-- It uses the latest version. For a specific one, add for example `VERSION=1.0.4` to `.env`.
-- If you change the code, build your own image instead: `docker compose up --build -d`. The first time takes a few minutes.
-
-## Step 4. Check that it is alive
-
-```powershell
-docker compose ps
+docker ps
 ```
 
 The status must say `Up` and, after some seconds, `(healthy)`.
 
 ```powershell
-docker compose logs
+docker logs discovery
 ```
 
-You should see that it is listening on ports 5294, 5295 and 6000, without errors.
+The last line has the code you need now:
 
-- The warning `No XML encryptor configured` is normal here.
+```
+First start: open the web and create the user. ... it asks for the code 384AAC816732
+```
 
-In Docker Desktop you will now see the image under **Images**, the container under **Containers** and the data under **Volumes**.
+The warnings about the api key, the certificate and the encryption are normal now: they tell you what is left to protect.
 
-## Step 5. Open the web
+## Step 3. Create your user
 
-Go to <https://localhost:5295>. (<http://localhost:5294> takes you there too.)
-Enter with `WEB_USER` and `WEB_PASSWORD`.
-The [Manual](https://localhost:5295/manual/start) has the code for your services and explains each option. It does not need the login.
+1. Go to <https://localhost:5295>.
+2. The browser says that the connection is not private. It is expected: the server created its own certificate. Choose to continue.
+3. Type the code, a user name and a password.
 
-## Step 6. Register a test client
+The code is needed because the ports are open to your network: only somebody with access to the server can read its log.
+There is a new one every time the server starts.
 
-Open **another** PowerShell window in the repository folder:
+## Step 4. Connect a service
+
+Services can already register, without TLS nor key. With this repository and the
+[.NET 10 SDK](https://dotnet.microsoft.com/download) you can try it with the test client:
 
 ```powershell
-dotnet run --project Test/Samples/SampleClient1 -- --name Demo --callback-port 5000 --api-key a-long-secret-for-clients
+dotnet run --project Test/Samples/SampleClient1 -- --name Demo --callback-port 5000 --no-tls
 ```
 
-1. It must say `Connected: the service is registered.`
-2. Press `1` and Enter: it finds `Demo`.
-3. `Demo` appears in the web.
-4. Press Enter to close the client. The web shows it as offline.
+It must say `Connected: the service is registered.`, and `Demo` appears in the web. Press Enter to close it.
 
-## Step 7. Change settings from the web
+The [Manual](https://localhost:5295/manual/start) has the code for your own services.
 
-1. Go to <https://localhost:5295/settings>.
-2. Change what you need and save. The values written in `.env` can only be changed there.
+## Step 5. Protect it
 
-If you left the web login empty, it asks for a code, because for Docker your PC is "another machine". Use the one in the last
-line of the logs. There is a new one every time the server starts.
+Do it before using it seriously. Everything is in **Settings**:
 
-Your settings are kept in a volume, so they survive when the container is recreated.
+1. **Certificate**: upload your pfx and write its password. It must include the name that the services use to reach the server.
+   To create one for tests: `.\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString) -Trust`
+2. **gRPC server**: turn on *Encrypt gRPC with TLS*.
+3. Restart it: `docker restart discovery`
+4. **gRPC server**: *Generate a key*, and copy it to your services.
+
+From then on the services need `UseSecureConnection = true` and the key. With the test client, use
+`--api-key YOUR_KEY` instead of `--no-tls`.
 
 ## Everyday commands
 
 | I want to... | Command |
 |---|---|
-| Stop the server (keep settings) | `docker compose down` |
-| Start it again | `docker compose up -d` |
-| Update to the latest version | `docker compose pull`, and `docker compose up -d` |
-| Apply changes in `docker-compose.yml` or `.env` | `docker compose up -d` |
-| Apply a new certificate | `docker compose up -d --force-recreate` |
-| Apply changes in the code | `docker compose up --build -d` |
-| See the logs live (Ctrl+C to leave) | `docker compose logs -f` |
-| **Delete the saved settings** and stop | `docker compose down -v` |
+| Stop the server (keeps the settings) | `docker stop discovery` |
+| Start it again | `docker start discovery` |
+| Apply new ports, TLS or certificate | `docker restart discovery` |
+| See the logs live (Ctrl+C to leave) | `docker logs -f discovery` |
+| **Delete everything**, also the settings | `docker rm -f discovery`, and `docker volume rm discovery` |
 
-You can also start and stop the container with the buttons of Docker Desktop.
-If you do not stop it, it starts again by itself when Docker Desktop starts.
+To update, download the new version, delete the container and run the command of step 1 again. The settings are in the volume, so you
+do not lose them:
 
-**Do not press "Run" on the image** in Docker Desktop: that new container has no certificate nor password.
-Always create the container with `docker compose`.
+```powershell
+docker pull ghcr.io/dilandau2001/dilan-servicediscovery
+```
 
-## Optional: metrics for Prometheus
+```powershell
+docker rm -f discovery
+```
 
-Add `METRICS_TOKEN=a-third-secret` to `.env` and run `docker compose up -d` again. Prometheus reads
-`https://localhost:5295/metrics` with that token. See [Metrics and health](README.md#metrics-and-health).
+**To change a port**, change only the number on the left, for example `-p 7000:6000`. Do not change the ports in Settings: inside the
+container they must stay as they are.
+
+## With Docker Compose
+
+The same, written in a file, so you do not need to remember the command. From the root folder of this repository:
+
+```powershell
+docker compose up -d
+```
+
+| I want to... | Command |
+|---|---|
+| See the code of the first start, and the logs | `docker compose logs` |
+| Stop it (keeps the settings) | `docker compose down` |
+| Restart it | `docker compose restart` |
+| Update it | `docker compose pull`, and `docker compose up -d` |
+| Use your own code | `docker compose up --build -d` |
+| **Delete everything**, also the settings | `docker compose down -v` |
+
+## Optional: fix the values without the web
+
+Useful to install it automatically. Create a file called `.env` next to `docker-compose.yml`, with the lines you need:
+
+```
+API_KEY=a-long-secret-for-clients
+WEB_USER=admin
+WEB_PASSWORD=another-secret
+METRICS_TOKEN=a-third-secret
+VERSION=1.0.4
+```
+
+- Apply it with `docker compose up -d`.
+- They win over the web, which shows them as locked.
+- With `WEB_USER` and `WEB_PASSWORD` the web does not ask to create the user.
+- `METRICS_TOKEN` is the one that Prometheus needs to read `/metrics`. See [Metrics and health](README.md#metrics-and-health).
+- For the certificate, see [docker-compose.certificate.yml](docker-compose.certificate.yml).
+- Any other option of `appsettings.json` is also an environment variable, with `__` between levels: `ServiceConfigurationOptions__RefreshTimeInSeconds`.
+
+Never commit `.env` or the `.pfx` file to git. Both are already ignored.
+
+### If you already used the first docker-compose.yml of 1.0.4
+
+It required a certificate file and the passwords in `.env`. Your settings are kept, but to continue using the certificate of the file
+add these lines to `.env`:
+
+```
+COMPOSE_PATH_SEPARATOR=,
+COMPOSE_FILE=docker-compose.yml,docker-compose.certificate.yml
+```
 
 ## Why does auto discovery not work in Docker?
 
@@ -156,11 +175,12 @@ Your network ---- Your PC ---- Docker Linux VM ---- Docker network ---- containe
                                                                         (announces here)
 ```
 
-- The server announces itself with **multicast**, and those messages do not leave the Docker network.
+- The server announces itself with **multicast**, and those messages do not leave the Docker network. A higher TTL does not help:
+  nobody forwards them.
 - Publishing ports only forwards connections that **come in**. The announcement goes **out**, to nobody in particular.
 - The announced address would be an internal one that your network cannot reach.
 
-So `docker-compose.yml` disables it. What you can do:
+What you can do:
 
 - **Recommended:** tell each client where the server is (`DiscoveryServerHost`, or `--host` in the test client).
   Use a name or IP included in the certificate, and the client machine must trust the certificate.
@@ -173,84 +193,31 @@ So `docker-compose.yml` disables it. What you can do:
 | What you see | What to do |
 |---|---|
 | `failed to connect to the docker API` | Docker Desktop is not running. Open it and wait until it is ready. |
-| `Set CERT_PASSWORD...`, `Set API_KEY...`, `Set WEB_USER...` | Something of step 2 is missing, or you are in the wrong folder. |
-| `port is already allocated` | Something else uses 5294, 5295 or 6000. Close it. |
-| The container restarts again and again | Look at `docker compose logs`. Usually a wrong password or a missing `.pfx`. |
-| The browser or the client rejects the certificate | Create it with `-Trust`, and connect with a name included in it. |
+| `port is already allocated` | Something else uses 5294, 5295 or 6000. Close it, or use another port on the left. |
+| `Wrong code` | The server has started again since then. Look for the last code in the log. |
+| The web asks to create the user again | The container was created without `-v`, or with another volume. |
+| `Cannot write in '/data'` | You mounted a folder that the server cannot write. Use a volume, or give permission to the user 1654. |
+| The container restarts again and again | Look at `docker logs discovery`. Usually a certificate that cannot be read. |
+| The browser or the client rejects the certificate | Upload one that they trust, and connect with a name included in it. |
+| `Set CERT_PASSWORD in a .env file` | You use `docker-compose.certificate.yml` without its password. |
 | `running scripts is disabled on this system` | Run `Set-ExecutionPolicy -Scope Process RemoteSigned` and try again. |
-| `MSB3021 ... being used by another process` | A previous test client is still open. Close it. |
 
-## Advanced: doing it by hand, without Compose
-
-You do not need this. It shows what Compose does for you. Stop Compose first (`docker compose down`) to free the ports.
-
-Build the image:
+## Advanced: build your own image
 
 ```powershell
 docker build -t dilansd .
 ```
 
-Create and start the container (replace `YOUR_PASSWORD`):
+Use `dilansd` instead of `ghcr.io/dilandau2001/dilan-servicediscovery` in the command of step 1.
 
-```powershell
-docker run -d --name dilansd `
-  -p 5294:5294 -p 5295:5295 -p 6000:6000 `
-  -e ServiceConfigurationOptions__UseCertificateFile=true `
-  -e ServiceConfigurationOptions__CertificateFilePath=/certs/server.pfx `
-  -e ServiceConfigurationOptions__UseCertificateFilePassword="YOUR_PASSWORD" `
-  -e ServiceConfigurationOptions__EnableAutoDiscover=false `
-  -e ServiceConfigurationOptions__ApiKey="YOUR_API_KEY" `
-  -e WebAuthentication__UserName="YOUR_USER" `
-  -e WebAuthentication__Password="YOUR_WEB_PASSWORD" `
-  -v "${PWD}\Src\BlazorServer\dilan.serviceDiscovery.pfx:/certs/server.pfx:ro" `
-  -v websettings:/app/web-settings `
-  -v dataprotection:/home/app/.aspnet/DataProtection-Keys `
-  dilansd
-```
-
-See the logs, and delete the container:
-
-```powershell
-docker logs dilansd
-```
-
-```powershell
-docker rm -f dilansd
-```
-
-## Advanced: copy the image to another machine without Internet
-
-Save it to a file (about 290 MB):
+To copy it to another machine without Internet, save it to a file (about 290 MB), copy the file and load it there:
 
 ```powershell
 docker save -o dilansd.tar dilansd
 ```
 
-Copy the file, and load it in the other machine:
-
 ```powershell
 docker load -i dilansd.tar
 ```
 
-The certificate and the passwords are not in the file: that machine needs its own.
-
-## Advanced: upload your own image to Docker Hub
-
-Only needed if you change the code and want to run it on another machine. Replace `YOUR_USER`:
-
-```powershell
-docker login
-```
-
-```powershell
-docker tag dilansd YOUR_USER/dilansd:1.0.4
-```
-
-```powershell
-docker push YOUR_USER/dilansd:1.0.4
-```
-
-(With an image built by Compose, use the name shown by `docker images` instead of `dilansd`.)
-
-Uploading publishes the image, and the repository may be public: check it first.
-The certificate and `.env` are not inside the image, whoever runs it must provide their own.
+The settings and certificates are not in the file: that machine starts from the beginning.

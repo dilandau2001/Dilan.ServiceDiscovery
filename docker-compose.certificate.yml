@@ -1,0 +1,17 @@
+# Optional: gRPC with TLS and the certificate from a file, for installations that cannot use the web to upload it.
+#   1. Create the certificate: .\scripts\New-ServiceDiscoveryCertificate.ps1 -Password (Read-Host -AsSecureString)
+#   2. In the .env file:  CERT_PASSWORD=yourpassword
+#      Only if the file is another one:  CERT_FILE=./folder/mine.pfx
+#   3. docker compose -f docker-compose.yml -f docker-compose.certificate.yml up -d
+#      or, to write only "docker compose up -d", add to .env:
+#        COMPOSE_PATH_SEPARATOR=,
+#        COMPOSE_FILE=docker-compose.yml,docker-compose.certificate.yml
+services:
+  app:
+    environment:
+      ServiceConfigurationOptions__UseSecureConnection: "true"
+      ServiceConfigurationOptions__UseCertificateFile: "true"
+      ServiceConfigurationOptions__CertificateFilePath: /certs/server.pfx
+      ServiceConfigurationOptions__UseCertificateFilePassword: ${CERT_PASSWORD:?Set CERT_PASSWORD in a .env file}
+    volumes:
+      - ${CERT_FILE:-./Src/BlazorServer/dilan.serviceDiscovery.pfx}:/certs/server.pfx:ro

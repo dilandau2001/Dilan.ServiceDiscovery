@@ -74,8 +74,8 @@
         <ManualOption Name="no-api-key" Title="Stop requiring a key">
             <p>Any machine that reaches the gRPC port can register and search. Only for tests or isolated networks.</p>
         </ManualOption>
-        <ManualOption Name="login" Title="Web login" Initial="off">
-            <p>One user and password for this web. Changing them closes the other open sessions. <strong>Remove the login</strong> leaves the web visible to everybody. This manual is always public.</p>
+        <ManualOption Name="login" Title="Web login" Initial="asked the first time">
+            <p>One user and password for this web. The first visit asks to create it, or to continue without login. Changing them closes the other open sessions. <strong>Remove the login</strong> leaves the web visible to everybody. This manual is always public.</p>
         </ManualOption>
         <ManualOption Name="unlock" Title="Unlock code">
             <p>Without a web login, only the server machine can make changes. From another one, type the code written in the server log. It changes on every start and lasts one hour in your browser.</p>
@@ -147,23 +147,23 @@
         <ManualOption Name="http-port" Title="Web HTTP port" Initial="5294">
             <p>Without encryption. While HTTPS is enabled it only sends the browser there.</p>
         </ManualOption>
-        <ManualOption Name="tls" Title="Encrypt gRPC with TLS" Initial="on">
+        <ManualOption Name="tls" Title="Encrypt gRPC with TLS" Initial="on if there is a certificate in the first start">
             <p>Protects the registrations and the api key. The services must use the same value in <code>UseSecureConnection</code> and trust the certificate.</p>
         </ManualOption>
         <ManualOption Name="certificate-store" Title="Certificate: Windows store" Initial="selected">
-            <p>For Windows servers. The certificate is installed in the Personal store of the server user or of the machine, with its private key.</p>
+            <p>For Windows servers. The certificate is installed in the Personal store of the server user or of the machine, with its private key. If there is none, the server uses one created by itself: it is enough to start, but browsers show a warning and the services reject it.</p>
         </ManualOption>
         <ManualOption Name="certificate-name" Title="Certificate name or thumbprint" Initial="dilan.ServiceDiscovery">
             <p>Which certificate of the store to use. The name should be the one the services use to reach the server. With several of the same name, write the thumbprint, which is unique.</p>
         </ManualOption>
         <ManualOption Name="certificate-file" Title="Certificate: a pfx file">
-            <p>For Linux, Docker, or when you prefer a file. It contains the certificate and its private key: keep it out of the source code.</p>
+            <p>For Linux, Docker, or when you prefer a file. <strong>Upload a pfx</strong> sends it from your machine and keeps it in the server, with the settings. It contains the certificate and its private key: keep it out of the source code.</p>
         </ManualOption>
         <ManualOption Name="pfx-path" Title="Path of the pfx" Initial="dilan.serviceDiscovery.pfx">
-            <p>A path of the server machine, not of yours. The user that runs the server must be able to read the file.</p>
+            <p>Only if the file is already in the server. A path of the server machine, not of yours. The user that runs the server must be able to read the file.</p>
         </ManualOption>
         <ManualOption Name="pfx-password" Title="Password of the pfx">
-            <p>The one written when the file was created. Leave it empty to keep the current one.</p>
+            <p>The one written when the file was created. If you do not change the file, leave it empty to keep the current one.</p>
         </ManualOption>
         <ManualOption Name="restore" Title="Restore configuration values">
             <p>Forgets the ports and certificate saved from this web, and goes back to the ones of the configuration files. It appears when there is something saved.</p>

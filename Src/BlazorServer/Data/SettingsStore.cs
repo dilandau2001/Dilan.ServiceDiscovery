@@ -11,7 +11,10 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
     /// </summary>
     public sealed class SettingsStore
     {
-        private const string FileName = "web-settings.json";
+        /// <summary>
+        /// Name of the settings file.
+        /// </summary>
+        public const string FileName = "web-settings.json";
 
         private readonly IConfiguration _configuration;
         private readonly IConfiguration _locking;
@@ -35,6 +38,30 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
             _protector = CreateProtector(Path.Combine(folder, "keys"));
             _values = Load();
         }
+
+        /// <summary>
+        /// Checks that the settings can be saved. Otherwise it would be discovered later, when somebody changes them.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">The folder cannot be written.</exception>
+        public static void CheckFolder(string folder)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                File.Create(Path.Combine(folder, ".check"), 1, FileOptions.DeleteOnClose).Dispose();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new InvalidOperationException(
+                    $"Cannot write in '{folder}', where the settings are kept. Give write permission to the user of the server" +
+                    (OperatingSystem.IsWindows() ? "." : $" (in Docker, user {Environment.GetEnvironmentVariable("APP_UID")}) or use a Docker volume."), e);
+            }
+        }
+
+        /// <summary>
+        /// Folder of the settings file and the certificates.
+        /// </summary>
+        public string Folder => Path.GetDirectoryName(Path.GetFullPath(FilePath))!;
 
         /// <summary>
         /// Full path of the settings file.

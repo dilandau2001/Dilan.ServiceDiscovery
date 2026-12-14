@@ -25,7 +25,7 @@ namespace Dilan.GrpcServiceDiscovery.BlazorServer.Data
                     var path = context.Request.Path;
 
                     return HttpMethods.IsPost(context.Request.Method) &&
-                           (path.StartsWithSegments("/login") || path.StartsWithSegments("/settings"))
+                           (path.StartsWithSegments("/login") || path.StartsWithSegments("/setup") || path.StartsWithSegments("/settings"))
                         ? RateLimitPartition.GetFixedWindowLimiter(
                             context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
                             _ => new FixedWindowRateLimiterOptions { PermitLimit = AttemptsPerMinute, Window = TimeSpan.FromMinutes(1) })

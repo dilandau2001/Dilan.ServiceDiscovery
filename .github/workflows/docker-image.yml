@@ -60,10 +60,10 @@ jobs:
       env:
         VERSION: ${{ steps.version.outputs.version }}
       run: |
-        docker run -d --name test -p 5294:5294 -e HttpsPort=0 \
-          -e ServiceConfigurationOptions__UseSecureConnection=false \
-          -e ServiceConfigurationOptions__EnableAutoDiscover=false "$IMAGE:$VERSION"
+        # Without any configuration: it has to start anywhere.
+        docker run -d --name test -p 5294:5294 -p 5295:5295 "$IMAGE:$VERSION"
         curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:5294/healthz || { docker logs test; exit 1; }
+        curl -fsSk https://localhost:5295/setup | grep -q "Create the user" || { docker logs test; exit 1; }
         docker rm -f test
 
     - name: Publish

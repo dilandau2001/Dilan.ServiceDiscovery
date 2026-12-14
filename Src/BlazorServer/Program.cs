@@ -11,10 +11,27 @@ var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseStaticWebAssets();
 
 // Settings changed from the web override the configuration files. Environment variables and arguments override both.
+var defaultFolder = Path.Combine(builder.Environment.ContentRootPath, "web-settings");
+var settingsFolder = builder.Configuration["SettingsFolder"];
+
+// The first Docker image kept the settings in the default folder. Ignoring them would remove the login and the api key.
+if (string.IsNullOrEmpty(settingsFolder) ||
+    (!File.Exists(Path.Combine(settingsFolder, SettingsStore.FileName)) &&
+     File.Exists(Path.Combine(defaultFolder, SettingsStore.FileName))))
+{
+    settingsFolder = defaultFolder;
+}
+else
+{
+    SettingsStore.CheckFolder(settingsFolder);
+}
+
 var store = new SettingsStore(
     builder.Configuration,
     new ConfigurationBuilder().AddEnvironmentVariables().AddCommandLine(args).Build(),
-    builder.Configuration["SettingsFolder"] ?? Path.Combine(builder.Environment.ContentRootPath, "web-settings"));
+    settingsFolder);
+
+NetworkSettings.DecideInitialTls(store);
 
 // Safety net: if network settings saved from the web would prevent starting, ignore them so the web
 // stays reachable to fix them. Security settings (api key and login) are never ignored.
@@ -36,6 +53,7 @@ if (store.IsSet(SettingsKeys.Network))
 var effective = store.Effective();
 var options = new ServiceConfigurationOptions();
 effective.GetSection(nameof(ServiceConfigurationOptions)).Bind(options);
+options.UseSecureConnection = network.UseTls;
 var authentication = WebAuthenticationOptions.From(effective);
 
 var httpPort = network.HttpPort;
@@ -48,7 +66,7 @@ builder.Logging.AddConsole();
 
 // Add services to the container.
 builder.Services.AddRazorComponents().AddInteractiveServerComponents();
-builder.AddWebAuthentication(authentication);
+builder.AddWebAuthentication(authentication, settingsFolder == defaultFolder ? null : settingsFolder);
 builder.AddWebMetrics();
 builder.AddWebSecurity();
 
@@ -73,9 +91,9 @@ if (httpsPort > 0)
 builder.WebHost.ConfigureKestrel(opt =>
 {
     // One certificate (file or certificate store) for the web and gRPC. Only loaded if something needs it,
-    // and it fails instead of falling back to plain text.
+    // and it fails instead of falling back to plain text. Without any, the server creates its own.
     var certificate = network.NeedsCertificate
-        ? CertificateExporter.LoadServerCertificate(options)
+        ? ServerCertificate.Load(network, settingsFolder)
         : null;
 
     opt.ListenAnyIP(httpPort);
@@ -133,7 +151,19 @@ if (string.IsNullOrEmpty(options.ApiKey))
     app.Logger.LogWarning("There is no ApiKey: any machine that reaches port {Port} can register and find services.", options.Port);
 }
 
-if (!authentication.Enabled)
+if (network.NeedsCertificate && ServerCertificate.IsMissing(network))
+{
+    app.Logger.LogWarning(
+        "There is no certificate, so the server uses one created by itself: browsers show a warning and clients reject it. " +
+        "Add yours in the web: Settings, Certificate.");
+}
+
+if (!options.UseSecureConnection)
+{
+    app.Logger.LogWarning("gRPC is not encrypted: clients need UseSecureConnection = false. Change it in the web: Settings, gRPC server.");
+}
+
+if (!authentication.Enabled && !authentication.SetupPending)
 {
     app.Logger.LogWarning("There is no web login: anyone who reaches the web can see the services. Changes are only allowed from this machine.");
 }
@@ -178,6 +208,7 @@ if (httpsPort > 0)
 app.UseWebSecurity();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseFirstSetup(authentication);
 app.UseAntiforgery();
 app.MapWebMetrics(authentication, effective["Metrics:Token"]);
 app.MapStaticAssets();
@@ -196,7 +227,13 @@ app.Lifetime.ApplicationStarted.Register(() =>
         httpsPort > 0 ? $"https://localhost:{httpsPort}" : $"http://localhost:{httpPort}",
         options.Port);
 
-    if (!authentication.Enabled)
+    if (authentication.SetupPending)
+    {
+        app.Logger.LogWarning(
+            "First start: open the web and create the user. From another machine, or with Docker, it asks for the code {Code}",
+            app.Services.GetRequiredService<SettingsAccess>().SetupCode);
+    }
+    else if (!authentication.Enabled)
     {
         app.Logger.LogInformation(
             "No web login. To change settings from another machine use the code {Code}",
